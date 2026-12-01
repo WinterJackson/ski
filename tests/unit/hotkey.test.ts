@@ -88,4 +88,28 @@ describe('shouldTriggerSkip', () => {
     expect(shouldTriggerSkip(eventWithCtrl, settings)).toBe(true);
     expect(shouldTriggerSkip(eventWithoutCtrl, settings)).toBe(false);
   });
+
+  it('supports Smart TV remote skip keys only when TV mode is active', () => {
+    const mediaNext = makeKeyEvent({ code: '', key: 'MediaTrackNext', targetTag: 'DIV' });
+    const colorRed = makeKeyEvent({ code: '', key: 'ColorF0Red', targetTag: 'DIV' });
+
+    expect(shouldTriggerSkip(mediaNext, DEFAULT_SETTINGS, false)).toBe(false);
+    expect(shouldTriggerSkip(mediaNext, DEFAULT_SETTINGS, true)).toBe(true);
+    expect(shouldTriggerSkip(colorRed, DEFAULT_SETTINGS, true)).toBe(true);
+  });
+
+  it('allows Enter in TV mode when focus is inside player, not on external menu buttons', () => {
+    const player = document.createElement('div');
+    player.id = 'movie_player';
+    const externalBtn = document.createElement('button');
+    document.body.appendChild(player);
+    document.body.appendChild(externalBtn);
+
+    const enterEvent = makeKeyEvent({ code: 'Enter', key: 'Enter', targetTag: 'DIV' });
+    externalBtn.focus();
+    expect(shouldTriggerSkip(enterEvent, DEFAULT_SETTINGS, true)).toBe(false);
+
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    expect(shouldTriggerSkip(enterEvent, DEFAULT_SETTINGS, true)).toBe(true);
+  });
 });

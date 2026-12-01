@@ -7,9 +7,23 @@
  */
 
 export default defineBackground(() => {
-  // ── First-run: open options page on install ──
-  browser.runtime.onInstalled.addListener((details) => {
+  // ── First-run: seed device default & open options page on install ──
+  browser.runtime.onInstalled.addListener(async (details) => {
     if (details.reason === 'install') {
+      try {
+        const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+        const isMobileOrTVUA =
+          /\b(Android|Mobile|iPhone|iPad|iPod|Tablet|Kindle|Silk|Android TV|GoogleTV|SMART-TV|SmartTV|BRAVIA|AFT[A-Z0-9]+|Tizen|Web0S|webOS|NetCast|Viera|Xbox|PlayStation|CrKey|Shield|MIBOX)\b/i.test(
+            ua
+          );
+        const localRes = await browser.storage.local.get({ ski_device_autoskip_init: false });
+        if (!localRes.ski_device_autoskip_init && isMobileOrTVUA) {
+          await browser.storage.local.set({ ski_device_autoskip_init: true });
+          await browser.storage.sync.set({ autoSkip: true, autoSkipConfigured: true });
+        }
+      } catch {
+        // Non-critical — options/popup/content also run ensureDeviceAutoSkipDefault()
+      }
       browser.runtime.openOptionsPage();
     }
   });

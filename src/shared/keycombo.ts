@@ -35,10 +35,19 @@ export function parseKeyCombo(str: string): KeyCombo {
   };
 }
 
+/**
+ * Resolve a stable key identifier from a KeyboardEvent.
+ * Uses event.code for layout independence, falling back to event.key when
+ * event.code is empty (common for Android TV / Smart TV remote hardware keys).
+ */
+export function resolveEventKeyCode(event: KeyboardEvent): string {
+  return event.code && event.code.length > 0 ? event.code : event.key;
+}
+
 /** Check if a keyboard event matches a key combo */
 export function matchesKeyCombo(event: KeyboardEvent, combo: KeyCombo): boolean {
   return (
-    event.code === combo.code &&
+    resolveEventKeyCode(event) === combo.code &&
     event.ctrlKey === combo.ctrlKey &&
     event.altKey === combo.altKey &&
     event.shiftKey === combo.shiftKey &&
@@ -49,7 +58,7 @@ export function matchesKeyCombo(event: KeyboardEvent, combo: KeyCombo): boolean 
 /** Create a KeyCombo from a KeyboardEvent */
 export function keyComboFromEvent(event: KeyboardEvent): KeyCombo {
   return {
-    code: event.code,
+    code: resolveEventKeyCode(event),
     ctrlKey: event.ctrlKey,
     altKey: event.altKey,
     shiftKey: event.shiftKey,
@@ -83,6 +92,13 @@ export function formatKeyCode(code: string): string {
     ArrowDown: '↓',
     ArrowLeft: '←',
     ArrowRight: '→',
+    MediaTrackNext: 'Next Track',
+    MediaFastForward: 'Fast Forward',
+    ColorF0Red: 'Red Button',
+    ColorF1Green: 'Green Button',
+    ColorF2Yellow: 'Yellow Button',
+    ColorF3Blue: 'Blue Button',
+    Select: 'OK',
   };
   return map[code] ?? code;
 }
@@ -113,6 +129,13 @@ function unformatKeyCode(formatted: string): string {
     '↓': 'ArrowDown',
     '←': 'ArrowLeft',
     '→': 'ArrowRight',
+    'Next Track': 'MediaTrackNext',
+    'Fast Forward': 'MediaFastForward',
+    'Red Button': 'ColorF0Red',
+    'Green Button': 'ColorF1Green',
+    'Yellow Button': 'ColorF2Yellow',
+    'Blue Button': 'ColorF3Blue',
+    OK: 'Select',
   };
   return reverseMap[formatted] ?? formatted;
 }

@@ -25,21 +25,31 @@ export const SKIP_BUTTON_SELECTORS: readonly string[] = [
   // Container-based fallbacks
   '.ytp-ad-skip-button-container button',
   '.ytp-ad-skip-button-container [role="button"]',
-  // Mobile YouTube web player selectors
+  '.ytp-skip-ad button',
+  '.ytp-ad-player-overlay-layout__skip-or-preview-container button',
+  '.ytp-ad-player-overlay-layout__skip-or-preview-container [role="button"]',
+  '.ytp-ad-action-interstitial-skip-button',
+  '.ytp-ad-action-interstitial button[class*="skip" i]',
+  // Mobile YouTube web player selectors (m.youtube.com)
+  'ytm-skip-ad-button button',
+  'ytm-skip-ad-button',
   '.skip-button',
   '.ad-skip-button',
   'button.skip-ad-button',
+  // YouTube TV Leanback selectors (youtube.com/tv)
+  'ytlr-skip-ad-button button',
+  'ytlr-skip-ad-button [role="button"]',
+  'ytlr-skip-ad-button',
   // Attribute-based selector (works even if classes are obfuscated)
-  'button[aria-label^="Skip"]',
-  'button[aria-label^="skip"]',
-  '[role="button"][aria-label^="Skip"]',
-  '[role="button"][aria-label^="skip"]',
+  'button[aria-label^="Skip" i]',
+  '[role="button"][aria-label^="Skip" i]',
 ];
 
 // ----- Player state selectors -----
 
 /** Selector for the video player container */
-export const PLAYER_SELECTOR = '#movie_player, .html5-video-player, .player-container, ytm-player';
+export const PLAYER_SELECTOR =
+  '#movie_player, #shorts-player, .html5-video-player:not(#inline-preview-player), ytm-player, ytlr-player, .player-container';
 
 /** Class that YouTube adds to the player when an ad is showing */
 export const AD_SHOWING_CLASS = 'ad-showing';

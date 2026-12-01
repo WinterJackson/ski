@@ -34,8 +34,10 @@ export interface SkiSettings {
   autoSkipConfigured: boolean;
   /** Automatically mute audio while an ad is playing and restore afterward */
   muteAds: boolean;
-  /** Subtly dim the ad video frame while keeping the Skip button bright */
+  /** Subtly or opaquely dim the ad player container while keeping the Skip button visible */
   dimAds: boolean;
+  /** Opacity percentage (10-100) for the black ad player curtain (100 = solid black) */
+  dimOpacity: number;
 }
 
 /** A single skip event recorded in the recent activity log */
@@ -95,6 +97,7 @@ export const DEFAULT_SETTINGS: SkiSettings = {
   autoSkipConfigured: false,
   muteAds: true,
   dimAds: false,
+  dimOpacity: 100,
 };
 
 /** YouTube's own keyboard shortcuts — warn on conflict */
@@ -164,6 +167,10 @@ export function validateSettings(settings: Partial<SkiSettings>): SkiSettings {
     dimAds: typeof settings.dimAds === 'boolean'
       ? settings.dimAds
       : DEFAULT_SETTINGS.dimAds,
+    dimOpacity:
+      typeof settings.dimOpacity === 'number' && Number.isFinite(settings.dimOpacity)
+        ? Math.min(100, Math.max(10, Math.round(settings.dimOpacity)))
+        : DEFAULT_SETTINGS.dimOpacity,
   };
 }
 

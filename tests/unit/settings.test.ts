@@ -69,6 +69,15 @@ describe('validateSettings', () => {
     const defaultResult = validateSettings({});
     expect(defaultResult.trackHistory).toBe(false);
   });
+
+  it('defaults dimOpacity to 100 and clamps/validates custom opacity values', () => {
+    expect(validateSettings({}).dimOpacity).toBe(100);
+    expect(validateSettings({ dimOpacity: 75 }).dimOpacity).toBe(75);
+    expect(validateSettings({ dimOpacity: 0 }).dimOpacity).toBe(10);
+    expect(validateSettings({ dimOpacity: 150 }).dimOpacity).toBe(100);
+    expect(validateSettings({ dimOpacity: 62.6 }).dimOpacity).toBe(63);
+    expect(validateSettings({ dimOpacity: Number.NaN }).dimOpacity).toBe(100);
+  });
 });
 
 describe('hasYouTubeConflict', () => {

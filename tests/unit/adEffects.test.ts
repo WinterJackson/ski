@@ -8,6 +8,11 @@ import {
   resetAdEffectsState,
   DIM_CLASS,
   DIM_STYLE_ID,
+  DIM_OPACITY_VAR,
+  MANUAL_DIM_ATTR,
+  CURTAIN_ATTR,
+  SKIP_VISIBLE_ATTR,
+  SKIP_BRANCH_ATTR,
   DEFAULT_CONSECUTIVE_HOLD_MS,
   MULTI_AD_HOLD_MS,
   FINAL_AD_HOLD_MS,
@@ -121,7 +126,7 @@ describe('adEffects', () => {
     expect(player.classList.contains(DIM_CLASS)).toBe(false);
   });
 
-  it('injects opaque container blackout curtain CSS while keeping Skip button above the curtain', () => {
+  it('injects solid black opaque container curtain CSS by default and supports custom dimOpacity', () => {
     const { player } = createPlayer(false);
 
     player.classList.add('ad-showing');
@@ -132,10 +137,15 @@ describe('adEffects', () => {
     expect(styleEl).not.toBeNull();
     const css = styleEl?.textContent ?? '';
     expect(css).toContain('.ski-ad-dim::after');
-    expect(css).toContain('rgba(0,0,0,0.95)');
+    expect(css).toContain(`background:rgba(0,0,0,var(${DIM_OPACITY_VAR},1))`);
+    expect(document.documentElement.style.getPropertyValue(DIM_OPACITY_VAR)).toBe('1');
     expect(css).toContain('z-index:2147483645');
     expect(css).toContain('.ytp-ad-skip-button-modern');
     expect(css).toContain('z-index:2147483647!important');
+
+    // Custom opacity updates CSS variable live
+    syncAdEffects(player, true, { enabled: true, muteAds: false, dimAds: true, dimOpacity: 65 });
+    expect(document.documentElement.style.getPropertyValue(DIM_OPACITY_VAR)).toBe('0.65');
   });
 
   it('restores audio and removes dimming immediately (0ms) when disabled mid-ad or via clearAdEffects', () => {
@@ -180,5 +190,127 @@ describe('adEffects', () => {
     syncAdEffects(player, true, { enabled: true, muteAds: false, dimAds: false });
     expect(video.muted).toBe(false);
     expect(player.classList.contains(DIM_CLASS)).toBe(false);
+  });
+
+  it('elevates a ready Skip button and its ancestor branch above the solid black curtain while clearing on ad end', () => {
+    const { player } = createPlayer(false);
+    player.classList.add('ad-showing');
+
+    const adModule = document.createElement('div');
+    adModule.className = 'ytp-ad-module';
+    const overlay = document.createElement('div');
+    overlay.className = 'ytp-ad-player-overlay';
+    const cta = document.createElement('div');
+    cta.className = 'ytp-ad-cta';
+    cta.textContent = 'Visit advertiser';
+    const slot = document.createElement('div');
+    slot.className = 'x123-obfuscated-slot';
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'x999-obfuscated-skip';
+    skipBtn.textContent = 'Skip';
+    skipBtn.style.display = 'block';
+
+    slot.appendChild(skipBtn);
+    overlay.appendChild(cta);
+    overlay.appendChild(slot);
+    adModule.appendChild(overlay);
+    player.appendChild(adModule);
+
+    syncAdEffects(player, true, { enabled: true, muteAds: false, dimAds: true, dimOpacity: 100 });
+
+    expect(skipBtn.getAttribute(SKIP_VISIBLE_ATTR)).toBe('true');
+    expect(slot.getAttribute(SKIP_BRANCH_ATTR)).toBe('true');
+    expect(overlay.getAttribute(SKIP_BRANCH_ATTR)).toBe('true');
+    expect(adModule.getAttribute(SKIP_BRANCH_ATTR)).toBe('true');
+    expect(cta.hasAttribute(SKIP_BRANCH_ATTR)).toBe(false);
+    expect(player.hasAttribute(SKIP_BRANCH_ATTR)).toBe(false);
+
+    // Turning dimAds off removes elevation attributes immediately
+    syncAdEffects(player, true, { enabled: true, muteAds: false, dimAds: false });
+    expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
+    expect(adModule.hasAttribute(SKIP_BRANCH_ATTR)).toBe(false);
+  });
+
+  it('keeps clean-player multi-ad pod dimmed with transparent overlay wrappers across Ad 1 -> Ad 2', () => {
+    const { player } = createPlayer(false);
+    player.classList.add('ad-showing');
+
+    const badge = document.createElement('div');
+    badge.className = 'ytp-ad-badge__text--clean-player';
+    badge.textContent = '1 of 2';
+    player.appendChild(badge);
+
+    syncAdEffects(player, true, { enabled: true, muteAds: true, dimAds: true, dimOpacity: 100 });
+    const css = document.getElementById(DIM_STYLE_ID)?.textContent ?? '';
+    expect(css).toContain('background-color:#000!important');
+    expect(css).toContain('background:transparent!important');
+
+    // Dropping ad-showing holds curtain for MULTI_AD_HOLD_MS (2500ms) across Ad 1 -> Ad 2 gap
+    player.classList.remove('ad-showing');
+    syncAdEffects(player, false, { enabled: true, muteAds: true, dimAds: true, dimOpacity: 100 });
+    vi.advanceTimersByTime(DEFAULT_CONSECUTIVE_HOLD_MS + 400);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
+  });
+
+  it('keeps physical blackout curtain locked and elevates nothing when revealSkipButton is false (Auto-Skip Mode)', () => {
+    const { player } = createPlayer(false);
+    player.classList.add('ad-showing');
+
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'ytp-skip-ad-button';
+    skipBtn.textContent = 'Skip';
+    skipBtn.style.display = 'block';
+    player.appendChild(skipBtn);
+
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: true,
+      dimAds: true,
+      dimOpacity: 100,
+      revealSkipButton: false,
+    });
+
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
+    expect(player.hasAttribute(MANUAL_DIM_ATTR)).toBe(false);
+    expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
+    const curtain = player.querySelector(`[${CURTAIN_ATTR}="true"]`);
+    expect(curtain).not.toBeNull();
+    expect(player.lastElementChild).toBe(curtain);
+
+    clearAdEffects(player);
+    expect(player.querySelector(`[${CURTAIN_ATTR}="true"]`)).toBeNull();
+  });
+
+  it('keeps interstitial ad wrappers transparent and elevates Skip button branch in Manual Mode', () => {
+    const { player } = createPlayer(false);
+    player.classList.add('ad-showing');
+
+    const interstitial = document.createElement('div');
+    interstitial.className = 'ytp-ad-action-interstitial';
+    const card = document.createElement('div');
+    card.className = 'ytp-ad-action-interstitial-background-container';
+    card.textContent = 'advertiser.example';
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'ytp-skip-ad-button';
+    skipBtn.textContent = 'Skip';
+    skipBtn.style.display = 'block';
+
+    interstitial.appendChild(card);
+    interstitial.appendChild(skipBtn);
+    player.appendChild(interstitial);
+
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: true,
+      dimAds: true,
+      dimOpacity: 100,
+      revealSkipButton: true,
+    });
+
+    const css = document.getElementById(DIM_STYLE_ID)?.textContent ?? '';
+    expect(css).toContain('.ytp-ad-action-interstitial');
+    expect(player.getAttribute(MANUAL_DIM_ATTR)).toBe('true');
+    expect(skipBtn.getAttribute(SKIP_VISIBLE_ATTR)).toBe('true');
+    expect(interstitial.getAttribute(SKIP_BRANCH_ATTR)).toBe('true');
   });
 });

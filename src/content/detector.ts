@@ -83,17 +83,32 @@ async function saveLearnedSelector(selector: string): Promise<void> {
  * `.html5-video-player` instead of `#movie_player`.
  */
 export function getPlayerElement(): Element | null {
+  const adPlayer = document.querySelector(
+    '#movie_player.ad-showing, #shorts-player.ad-showing, .html5-video-player.ad-showing:not(#inline-preview-player), ytm-player.ad-showing, ytlr-player.ad-showing'
+  );
+  if (adPlayer) return adPlayer;
+
+  const isShorts = typeof location !== 'undefined' && location.pathname.startsWith('/shorts');
+  if (isShorts) {
+    return (
+      document.getElementById('shorts-player') ??
+      document.querySelector('.html5-video-player:not(#inline-preview-player)') ??
+      document.getElementById('movie_player') ??
+      document.querySelector('ytm-player, ytlr-player, .player-container')
+    );
+  }
+
   return (
-    document.querySelector('#movie_player.ad-showing, .html5-video-player.ad-showing:not(#inline-preview-player)') ??
     document.getElementById('movie_player') ??
-    document.querySelector('ytm-player') ??
+    document.getElementById('shorts-player') ??
     document.querySelector('.html5-video-player:not(#inline-preview-player)') ??
-    document.querySelector('.player-container')
+    document.querySelector('ytm-player, ytlr-player, .player-container')
   );
 }
 
 const AD_CLASS_PATTERN = /\bad-\w*(?:show|play|active|interrupt)/i;
-const ACTIVE_AD_OVERLAY_SELECTOR = '.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout';
+const ACTIVE_AD_OVERLAY_SELECTOR =
+  '.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-action-interstitial, .ytp-ad-action-interstitial-background-container, .ytp-ad-action-interstitial-slot, ytm-ad-player-overlay-renderer, ytm-ad-action-interstitial-renderer, ytlr-ad-overlay';
 
 /**
  * Check if the player is currently showing an ad.
@@ -113,7 +128,7 @@ export function isAdShowing(playerOverride?: Element | null): boolean {
 
   // Strategy 2: Direct player selector fallback (no wildcard [class*="..."] full-DOM scan)
   const adPlayer = document.querySelector(
-    '#movie_player.ad-showing, .html5-video-player.ad-showing:not(#inline-preview-player), ytm-player.ad-showing'
+    '#movie_player.ad-showing, #shorts-player.ad-showing, .html5-video-player.ad-showing:not(#inline-preview-player), ytm-player.ad-showing, ytlr-player.ad-showing'
   );
   if (adPlayer) return true;
 
@@ -123,19 +138,20 @@ export function isAdShowing(playerOverride?: Element | null): boolean {
     return true;
   }
 
-  // Strategy 4: Active video-ad overlay containers inside the player.
+  // Strategy 4: Active video-ad or post-ad action-interstitial overlay containers inside the player.
   // Excludes persistent wrappers (.ytp-ad-module, .video-ads, .ytp-ad-overlay-container)
   // that can contain hidden/non-ad children during normal playback, and avoids layout reads.
   if (player) {
-    const overlay = player.querySelector<HTMLElement>(ACTIVE_AD_OVERLAY_SELECTOR);
-    if (
-      overlay &&
-      overlay.children.length > 0 &&
-      !overlay.hasAttribute('hidden') &&
-      overlay.style.display !== 'none' &&
-      overlay.style.visibility !== 'hidden'
-    ) {
-      return true;
+    const overlays = player.querySelectorAll<HTMLElement>(ACTIVE_AD_OVERLAY_SELECTOR);
+    for (const overlay of overlays) {
+      if (
+        overlay.children.length > 0 &&
+        !overlay.hasAttribute('hidden') &&
+        overlay.style.display !== 'none' &&
+        overlay.style.visibility !== 'hidden'
+      ) {
+        return true;
+      }
     }
   }
 
@@ -154,9 +170,23 @@ export function isAdShowing(playerOverride?: Element | null): boolean {
  */
 export function findSkipButton(): HTMLElement | null {
   const player = getPlayerElement();
+  const adShowing = isAdShowing(player);
+  const dimActive = Boolean(player?.classList.contains('ski-ad-dim'));
 
-  // Gate: only search during ads
-  if (!isAdShowing(player)) {
+  // Gate: search all layers during ads/dimming, or allow explicit known skip buttons inside player during class flicker
+  if (!adShowing && !dimActive) {
+    if (player) {
+      for (const selector of SKIP_BUTTON_SELECTORS) {
+        try {
+          const els = player.querySelectorAll<HTMLElement>(selector);
+          for (const button of els) {
+            if (isVisible(button) && isClickable(button) && !isCountdownOrEmpty(button)) {
+              return button;
+            }
+          }
+        } catch { /* invalid selector */ }
+      }
+    }
     return null;
   }
 
@@ -252,7 +282,9 @@ export function isVisible(el: HTMLElement): boolean {
       const style = getComputedStyle(current);
       if (style.display === 'none') return false;
       if (style.visibility === 'hidden') return false;
-      if (style.pointerEvents === 'none') return false;
+      // Only check pointer-events:none on the button itself; YouTube overlay wrappers often set
+      // pointer-events:none while the child Skip button overrides with pointer-events:auto.
+      if (current === el && style.pointerEvents === 'none') return false;
       if (current === el && style.opacity === '0') return false;
       if (style.clipPath === 'inset(100%)') return false;
     } catch {
@@ -294,7 +326,8 @@ export function isClickable(el: HTMLElement): boolean {
 function isCountdownOrEmpty(el: HTMLElement): boolean {
   const text = (el.textContent ?? '').trim();
   const aria = (el.getAttribute('aria-label') ?? '').trim();
-  if (!text && !aria) return true;
+  const title = (el.getAttribute('title') ?? '').trim();
+  if (!text && !aria && !title) return true;
   if (/^\d+\s*s?$/i.test(text)) return true;
   if (/\bskip\s+in\s+\d/i.test(text) || /\bskip\s+in\s+\d/i.test(aria)) return true;
   return false;
@@ -586,13 +619,20 @@ const GENERIC_CHROME_CLASSES = new Set([
   'yt-spec-button-shape-next',
 ]);
 
+function cssEscape(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+}
+
 function learnSelector(button: HTMLElement): void {
   const selectors: string[] = [];
   const tag = button.tagName.toLowerCase();
 
   // If it has an id
   if (button.id) {
-    selectors.push(`#${CSS.escape(button.id)}`);
+    selectors.push(`#${cssEscape(button.id)}`);
   }
 
   // Learn INDIVIDUAL skip-specific classes (never generic chrome like ytp-button)
@@ -601,7 +641,7 @@ function learnSelector(button: HTMLElement): void {
       const lower = cls.toLowerCase();
       if (GENERIC_CHROME_CLASSES.has(lower)) continue;
       if (lower.includes('skip') || lower.includes('ad-skip')) {
-        selectors.push(`${tag}.${CSS.escape(cls)}`);
+        selectors.push(`${tag}.${cssEscape(cls)}`);
       }
     }
     // If no skip-specific classes, learn the full class set only if it has non-generic classes
@@ -610,7 +650,7 @@ function learnSelector(button: HTMLElement): void {
         c => !GENERIC_CHROME_CLASSES.has(c.toLowerCase())
       );
       if (nonGeneric.length > 0) {
-        selectors.push(`${tag}.${nonGeneric.map(c => CSS.escape(c)).join('.')}`);
+        selectors.push(`${tag}.${nonGeneric.map(c => cssEscape(c)).join('.')}`);
       }
     }
   }
@@ -618,7 +658,7 @@ function learnSelector(button: HTMLElement): void {
   // If it has a skip-like aria-label, learn an attribute selector
   const ariaLabel = button.getAttribute('aria-label');
   if (ariaLabel && matchesSkipText(button)) {
-    selectors.push(`${tag}[aria-label="${CSS.escape(ariaLabel)}"]`);
+    selectors.push(`${tag}[aria-label="${cssEscape(ariaLabel)}"]`);
   }
 
   // Learn parent context selectors (skip-specific containers only)
@@ -626,7 +666,7 @@ function learnSelector(button: HTMLElement): void {
     for (const cls of button.parentElement.classList) {
       const lower = cls.toLowerCase();
       if (lower.includes('skip') || lower.includes('ad-skip') || lower.includes('ad-button')) {
-        selectors.push(`.${CSS.escape(cls)} ${tag}`);
+        selectors.push(`.${cssEscape(cls)} ${tag}`);
       }
     }
   }
@@ -683,10 +723,11 @@ function dispatchRealisticClick(el: HTMLElement): void {
  */
 export function clickSkipButton(button: HTMLElement): void {
   // ── 1. Focus + realistic pointer/mouse/click sequence on the button ──
+  // Native click() bubbles up cleanly to .ytp-ad-skip-button-slot/.ytp-ad-skip-button-container
   try { button.focus({ preventScroll: true }); } catch { /* non-critical */ }
   dispatchRealisticClick(button);
 
-  // ── 2. Deduplicated fallback for split/layered skip elements ──
+  // ── 2. Deduplicated fallback only for sibling/detached skip elements (never re-click ancestors of `button`) ──
   clickAllSkipElements(button);
 
   // ── 3. Dispatch to main-world helper (handles moviePlayer.skipAd()) ──
@@ -704,7 +745,14 @@ export function seekAdVideoIfStillShowing(): boolean {
     return false;
   }
   const video = player.querySelector<HTMLVideoElement>('video');
-  if (video && video.duration && isFinite(video.duration) && video.currentTime < video.duration - 0.5) {
+  if (
+    video &&
+    !video.ended &&
+    video.readyState >= 2 &&
+    video.duration &&
+    isFinite(video.duration) &&
+    video.currentTime < video.duration - 0.5
+  ) {
     video.currentTime = video.duration;
     console.debug('[Ski] Escalation: seeked active ad video to end');
     return true;
@@ -722,11 +770,16 @@ function clickAllSkipElements(exclude: HTMLElement | null): void {
   const player = getPlayerElement();
   const queryRoot: ParentNode = player ?? document;
 
+  const shouldSkipElement = (el: HTMLElement): boolean =>
+    !clicked.has(el) &&
+    !(exclude && el.contains(exclude)) &&
+    isVisible(el) &&
+    isClickable(el) &&
+    !isCountdownOrEmpty(el);
+
   const allSelectors = [
     ...SKIP_BUTTON_SELECTORS,
-    '.ytp-ad-skip-button-container',
     '.ytp-ad-skip-button-container button',
-    '.ytp-ad-skip-button-slot',
     '.ytp-ad-skip-button-slot button',
     '[class*="skip-ad"][class*="button"]',
   ];
@@ -734,7 +787,7 @@ function clickAllSkipElements(exclude: HTMLElement | null): void {
   for (const sel of allSelectors) {
     try {
       queryRoot.querySelectorAll<HTMLElement>(sel).forEach(el => {
-        if (!clicked.has(el) && isVisible(el) && isClickable(el)) {
+        if (shouldSkipElement(el)) {
           clicked.add(el);
           el.click();
         }
@@ -745,7 +798,7 @@ function clickAllSkipElements(exclude: HTMLElement | null): void {
   // Text-matched elements inside the player (multilingual)
   if (player) {
     player.querySelectorAll<HTMLElement>('button, [role="button"]').forEach(el => {
-      if (!clicked.has(el) && isVisible(el) && isClickable(el) && matchesSkipText(el)) {
+      if (shouldSkipElement(el) && matchesSkipText(el)) {
         clicked.add(el);
         el.click();
       }

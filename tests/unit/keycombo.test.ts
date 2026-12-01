@@ -108,5 +108,21 @@ describe('matchesKeyCombo', () => {
     const combo = { code: 'Period', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
     expect(matchesKeyCombo(event, combo)).toBe(false);
   });
+
+  it('falls back to event.key when event.code is empty (Smart TV remote keys)', () => {
+    const event = new KeyboardEvent('keydown', {
+      code: '',
+      key: 'MediaTrackNext',
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    });
+    const combo = keyComboFromEvent(event);
+    expect(combo.code).toBe('MediaTrackNext');
+    expect(matchesKeyCombo(event, combo)).toBe(true);
+    expect(serializeKeyCombo(combo)).toBe('Next Track');
+    expect(parseKeyCombo('Next Track')).toEqual(combo);
+  });
 });
 

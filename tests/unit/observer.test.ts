@@ -7,9 +7,14 @@ import {
   startPlayerObserver,
   updatePlayerObserverConfig,
   stopAutoSkip,
+  onYouTubeNavigate,
 } from '../../src/content/observer';
 import {
   resetAdEffectsState,
+  CURTAIN_ATTR,
+  MANUAL_DIM_ATTR,
+  SKIP_VISIBLE_ATTR,
+  SKIP_BRANCH_ATTR,
   DEFAULT_CONSECUTIVE_HOLD_MS,
   FINAL_AD_HOLD_MS,
 } from '../../src/content/adEffects';
@@ -171,6 +176,125 @@ describe('observer', () => {
     vi.advanceTimersByTime(FINAL_AD_HOLD_MS);
     expect(video.muted).toBe(false);
     expect(player.classList.contains('ski-ad-dim')).toBe(false);
+  });
+
+  it('handles desktop, mobile (state-navigateend), and TV (hashchange) navigation with dedup', () => {
+    const onNav = vi.fn();
+    const unsub = onYouTubeNavigate(onNav);
+
+    document.dispatchEvent(new Event('state-navigateend'));
+    // Burst popstate within 80ms is deduplicated
+    window.dispatchEvent(new Event('popstate'));
+    expect(onNav).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(100);
+    window.dispatchEvent(new Event('hashchange'));
+    expect(onNav).toHaveBeenCalledTimes(2);
+
+    unsub();
+  });
+
+  it('reveals delayed Skip button above black curtain in Manual Mode without auto-clicking it', async () => {
+    const { player } = createPlayer(false);
+    const onSkip = vi.fn();
+
+    const adModule = document.createElement('div');
+    adModule.className = 'ytp-ad-module';
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'ytp-ad-skip-button-modern';
+    skipBtn.textContent = '5';
+    skipBtn.style.display = 'none';
+    adModule.appendChild(skipBtn);
+    player.appendChild(adModule);
+
+    startPlayerObserver({
+      autoSkip: false,
+      effects: { enabled: true, muteAds: true, dimAds: true, dimOpacity: 100 },
+      onSkip,
+    });
+
+    // Ad starts in countdown state -> blacked out, Skip button still hidden
+    player.classList.add('ad-showing');
+    await flushMicrotasksAndFrame();
+    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
+
+    // Countdown finishes and Skip button becomes visible inside .ytp-ad-module
+    skipBtn.textContent = 'Skip';
+    skipBtn.style.display = 'block';
+    await flushMicrotasksAndFrame();
+
+    expect(skipBtn.getAttribute(SKIP_VISIBLE_ATTR)).toBe('true');
+    expect(adModule.getAttribute(SKIP_BRANCH_ATTR)).toBe('true');
+    // Must never auto-click in Manual Mode
+    expect(onSkip).not.toHaveBeenCalled();
+
+    // Ad ends -> attributes & blackout clean up after hold expires
+    player.classList.remove('ad-showing');
+    await flushMicrotasksAndFrame();
+    vi.advanceTimersByTime(DEFAULT_CONSECUTIVE_HOLD_MS);
+    expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
+    expect(adModule.hasAttribute(SKIP_BRANCH_ATTR)).toBe(false);
+    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+  });
+
+  it('re-applies ski-ad-dim immediately if YouTube overwrites player.className mid-ad', async () => {
+    const { player } = createPlayer(false);
+    player.classList.add('ad-showing');
+
+    startPlayerObserver({
+      autoSkip: false,
+      effects: { enabled: true, muteAds: true, dimAds: true, dimOpacity: 100 },
+    });
+    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+
+    // Simulate YouTube overwriting className directly during an ad pod transition
+    player.className = 'html5-video-player ad-showing';
+    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+
+    await flushMicrotasksAndFrame();
+    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+  });
+
+  it('keeps physical blackout curtain solid without elevating ad UI during Auto-Skip consecutive ads', async () => {
+    const { player } = createPlayer(false);
+    const onSkip = vi.fn();
+
+    const badge = document.createElement('div');
+    badge.className = 'ytp-ad-badge__text--clean-player';
+    badge.textContent = '1 of 2';
+    player.appendChild(badge);
+
+    const adModule = document.createElement('div');
+    adModule.className = 'ytp-ad-module';
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'ytp-skip-ad-button';
+    skipBtn.textContent = 'Skip';
+    skipBtn.style.display = 'block';
+    adModule.appendChild(skipBtn);
+    player.appendChild(adModule);
+
+    player.classList.add('ad-showing');
+    startPlayerObserver({
+      autoSkip: true,
+      effects: { enabled: true, muteAds: true, dimAds: true, dimOpacity: 100 },
+      onSkip,
+    });
+
+    await flushMicrotasksAndFrame();
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.hasAttribute(MANUAL_DIM_ATTR)).toBe(false);
+    expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
+    expect(player.querySelector(`[${CURTAIN_ATTR}="true"]`)).not.toBeNull();
+
+    // Even when Ad 1 removes its skip button and Ad 2 begins after a brief gap, curtain holds uninterrupted
+    skipBtn.remove();
+    player.classList.remove('ad-showing');
+    await flushMicrotasksAndFrame();
+    vi.advanceTimersByTime(1400);
+    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.querySelector(`[${CURTAIN_ATTR}="true"]`)).not.toBeNull();
   });
 });
 

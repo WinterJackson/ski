@@ -15,6 +15,7 @@
 import {
   findSkipButton,
   clickSkipButton,
+  getPlayerElement,
   isAdShowing,
   loadLearnedSelectors,
   seekAdVideoIfStillShowing,
@@ -26,16 +27,23 @@ import {
   updatePlayerObserverConfig,
   stopAutoSkip,
 } from '../src/content/observer';
-import { resetAdEffectsState } from '../src/content/adEffects';
+import {
+  clearSkipButtonElevation,
+  resetAdEffectsState,
+  syncSkipButtonVisibility,
+} from '../src/content/adEffects';
 import { showToast, hideToast } from '../src/content/toast';
 import {
   loadSettings,
-  saveSettings,
   recordSkip,
   validateSettings,
   type SkiSettings,
   DEFAULT_SETTINGS,
 } from '../src/shared/settings';
+import {
+  ensureDeviceAutoSkipDefault,
+  isSmartTVDevice,
+} from '../src/shared/device';
 
 export default defineContentScript({
   matches: [
@@ -53,7 +61,11 @@ export default defineContentScript({
     const hasPlayer =
       isTopFrame ||
       isEmbedFrame ||
-      Boolean(document.querySelector('video, #movie_player, .html5-video-player, ytm-player'));
+      Boolean(
+        document.querySelector(
+          'video, #movie_player, #shorts-player, .html5-video-player, ytm-player, ytlr-player'
+        )
+      );
     if (!hasPlayer) return;
 
     console.debug('[Ski] Content script loaded on:', location.href);
@@ -77,15 +89,11 @@ export default defineContentScript({
     ]);
     let settings: SkiSettings = settings_loaded;
 
-    // ── Touch device auto-detection (first run only) ──
-    // On touch devices (phones, tablets), auto-skip is the primary mode
-    // since there's no keyboard. We enable it automatically on first run.
-    // The user can always toggle it off in the options page.
-    await autoDetectTouchDevice(settings);
-    // Reload settings in case we just changed them
-    if (!settings.autoSkipConfigured) {
-      settings = await loadSettings();
-    }
+    // ── Touch (Phone/Tablet) & Smart TV auto-detection (first run per device) ──
+    // Phones, tablets, and Smart TV / Leanback browsers do not necessarily
+    // have physical keyboards, so auto-skip defaults to ON on first run.
+    settings = await ensureDeviceAutoSkipDefault(settings);
+    const isTVMode = isSmartTVDevice();
 
     // ── Video title capture (for opt-in history tracking) ──
     function getVideoTitle(): string | undefined {
@@ -97,9 +105,9 @@ export default defineContentScript({
         return pageTitle.replace(/ - YouTube$/, '').trim() || undefined;
       }
 
-      // Method 2: DOM element fallback for edge cases (mobile YouTube uses different selectors)
+      // Method 2: DOM element fallback for desktop, mobile (ytm), and TV (ytlr)
       const titleEl = document.querySelector(
-        'h1.ytd-watch-metadata yt-formatted-string, #info h1 yt-formatted-string, h1.ytd-video-primary-info-renderer, .slim-video-metadata-header-modern h2'
+        'h1.ytd-watch-metadata yt-formatted-string, #info h1 yt-formatted-string, h1.ytd-video-primary-info-renderer, .slim-video-metadata-header-modern h2, ytm-slim-video-information-renderer h2, ytlr-video-title'
       );
       if (titleEl?.textContent) return titleEl.textContent.trim();
 
@@ -185,30 +193,44 @@ export default defineContentScript({
       console.debug(`[Ski] Ad skipped (${method})`);
     }
 
-    // --- Keydown handler (capture phase) ---
-    // Strict human mouse parity: 1 keypress = 1 click on the currently ready Skip button.
+    // --- Keydown handler (capture phase on window so YouTube cannot intercept first) ---
+    // Strict human mouse parity: 1 keypress = 1 skip of the currently visible Skip button.
     function onKeyDown(event: KeyboardEvent): void {
       if (!settings.enabled) return;
-      if (!shouldTriggerSkip(event, settings)) return;
+      if (!shouldTriggerSkip(event, settings, isTVMode)) return;
 
       const button = findSkipButton();
       if (!button) return;
 
-      // Skip the ad
+      // Consume the hotkey immediately before YouTube or browser focus handles it
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
+
       clickSkipButton(button);
       onSkipSuccess('manual');
+
+      // Drop Ad 1's elevated branch right away so consecutive-ad transitions stay solid black
+      const currentPlayer = getPlayerElement();
+      if (currentPlayer) {
+        clearSkipButtonElevation(currentPlayer);
+      }
+
       if (manualEscalationTimer) clearTimeout(manualEscalationTimer);
       manualEscalationTimer = setTimeout(() => {
         manualEscalationTimer = null;
-        if (settings.enabled && findSkipButton() === button) {
+        if (!settings.enabled) return;
+        const player = getPlayerElement();
+        if (findSkipButton() === button) {
           seekAdVideoIfStillShowing();
         }
-      }, 350);
+        if (settings.dimAds && player && !settings.autoSkip && isAdShowing(player)) {
+          syncSkipButtonVisibility(player);
+        }
+      }, 120);
     }
 
-    document.addEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('keydown', onKeyDown, { capture: true });
 
     // --- Player observer (handles auto-skip, auto-mute, and dimming) ---
     function getObserverConfig() {
@@ -218,6 +240,8 @@ export default defineContentScript({
           enabled: settings.enabled,
           muteAds: settings.muteAds,
           dimAds: settings.dimAds,
+          dimOpacity: settings.dimOpacity,
+          revealSkipButton: !settings.autoSkip,
         },
         onSkip: () => onSkipSuccess('auto'),
       };
@@ -276,34 +300,3 @@ export default defineContentScript({
     });
   },
 });
-
-/**
- * Detect if the device is touch-capable and auto-enable auto-skip on first run.
- *
- * Uses navigator.maxTouchPoints (reliable on modern browsers) rather than
- * User-Agent sniffing (which is increasingly unreliable due to Chrome's
- * User-Agent Reduction initiative and iPads reporting as Macs).
- *
- * This runs ONCE — after the first detection, it sets autoSkipConfigured=true
- * and never overrides the user's choice again.
- */
-async function autoDetectTouchDevice(settings: SkiSettings): Promise<void> {
-  // Skip if already configured (user has seen the options page or we already ran)
-  if (settings.autoSkipConfigured) return;
-
-  const isTouchDevice = navigator.maxTouchPoints > 0;
-
-  try {
-    if (isTouchDevice) {
-      // Touch device detected — enable auto-skip as default
-      await saveSettings({ autoSkip: true, autoSkipConfigured: true });
-      console.debug('[Ski] Touch device detected — auto-skip enabled by default');
-    } else {
-      // Desktop — just mark as configured, keep default (auto-skip off)
-      await saveSettings({ autoSkipConfigured: true });
-      console.debug('[Ski] Desktop device detected — hotkey mode (auto-skip off)');
-    }
-  } catch {
-    // Non-critical — settings remain at defaults
-  }
-}

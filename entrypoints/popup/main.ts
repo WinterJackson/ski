@@ -13,6 +13,10 @@ import {
   type SkiSettings,
 } from '../../src/shared/settings';
 import { serializeKeyCombo } from '../../src/shared/keycombo';
+import {
+  ensureDeviceAutoSkipDefault,
+  markDeviceAutoSkipConfigured,
+} from '../../src/shared/device';
 
 // ── DOM references ───────────────────────────────────────────────────
 
@@ -25,6 +29,7 @@ const powerHint = document.getElementById('power-hint') as HTMLElement;
 const subSection = document.getElementById('sub-section') as HTMLElement;
 const autoSkipToggle = document.getElementById('auto-skip-toggle') as HTMLInputElement;
 const muteAdsToggle = document.getElementById('mute-ads-toggle') as HTMLInputElement;
+const dimAdsToggle = document.getElementById('dim-ads-toggle') as HTMLInputElement;
 
 const statsRow = document.getElementById('stats-row') as HTMLElement;
 const skipCountEl = document.getElementById('skip-count') as HTMLElement;
@@ -51,14 +56,16 @@ async function init(): Promise<void> {
   const manifest = browser.runtime.getManifest();
   versionEl.textContent = manifest.version ?? '1.0.0';
 
-  // Load settings + stats in parallel
-  const [settings, stats] = await Promise.all([loadSettings(), loadStats()]);
+  // Load settings + stats in parallel, and apply phone/tablet/TV Auto-Skip default if first run
+  const [loadedSettings, stats] = await Promise.all([loadSettings(), loadStats()]);
+  const settings = await ensureDeviceAutoSkipDefault(loadedSettings);
   cachedSettings = settings;
 
   // Render initial UI state
   masterToggle.checked = settings.enabled;
   autoSkipToggle.checked = settings.autoSkip;
   muteAdsToggle.checked = settings.muteAds;
+  dimAdsToggle.checked = settings.dimAds;
   renderPowerState(settings);
 
   // Stats
@@ -93,6 +100,7 @@ function renderPowerState(settings: SkiSettings): void {
     statsRow.classList.remove('disabled');
     autoSkipToggle.disabled = false;
     muteAdsToggle.disabled = false;
+    dimAdsToggle.disabled = false;
 
     if (isAutoSkip) {
       powerSubtitle.textContent = 'Auto-skipping ads';
@@ -119,6 +127,7 @@ function renderPowerState(settings: SkiSettings): void {
     statsRow.classList.add('disabled');
     autoSkipToggle.disabled = true;
     muteAdsToggle.disabled = true;
+    dimAdsToggle.disabled = true;
   }
 }
 
@@ -137,7 +146,8 @@ autoSkipToggle.addEventListener('change', async () => {
   const autoSkip = autoSkipToggle.checked;
   cachedSettings.autoSkip = autoSkip;
   renderPowerState(cachedSettings);
-  await saveSettings({ autoSkip });
+  await markDeviceAutoSkipConfigured();
+  await saveSettings({ autoSkip, autoSkipConfigured: true });
 });
 
 // ── Toggle Mute Ads ──────────────────────────────────────────────────
@@ -146,6 +156,14 @@ muteAdsToggle.addEventListener('change', async () => {
   const muteAds = muteAdsToggle.checked;
   cachedSettings.muteAds = muteAds;
   await saveSettings({ muteAds });
+});
+
+// ── Toggle Dim Ads ───────────────────────────────────────────────────
+
+dimAdsToggle.addEventListener('change', async () => {
+  const dimAds = dimAdsToggle.checked;
+  cachedSettings.dimAds = dimAds;
+  await saveSettings({ dimAds });
 });
 
 // ── Open Full Settings ───────────────────────────────────────────────
@@ -183,6 +201,10 @@ browser.storage.onChanged.addListener(async (changes, areaName) => {
     if ('muteAds' in changes) {
       cachedSettings.muteAds = Boolean(changes.muteAds.newValue ?? DEFAULT_SETTINGS.muteAds);
       muteAdsToggle.checked = cachedSettings.muteAds;
+    }
+    if ('dimAds' in changes) {
+      cachedSettings.dimAds = Boolean(changes.dimAds.newValue ?? DEFAULT_SETTINGS.dimAds);
+      dimAdsToggle.checked = cachedSettings.dimAds;
     }
     if ('keyCode' in changes || 'ctrlKey' in changes || 'altKey' in changes || 'shiftKey' in changes || 'metaKey' in changes) {
       cachedSettings = await loadSettings();

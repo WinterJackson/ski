@@ -18,7 +18,15 @@ import {
   getPlayerElement,
   seekAdVideoIfStillShowing,
 } from './detector';
-import { syncAdEffects, clearAdEffects, type AdEffectsOptions } from './adEffects';
+import {
+  syncAdEffects,
+  clearAdEffects,
+  syncSkipButtonVisibility,
+  clearSkipButtonElevation,
+  DIM_CLASS,
+  CURTAIN_ATTR,
+  type AdEffectsOptions,
+} from './adEffects';
 
 /** Callback for when navigation occurs */
 export type NavigationCallback = () => void;
@@ -33,13 +41,41 @@ export interface PlayerObserverConfig {
 }
 
 /**
- * Listen for YouTube SPA navigation events.
- * Returns an unsubscribe function.
+ * Listen for YouTube SPA navigation events across desktop (yt-navigate-finish),
+ * mobile web m.youtube.com (state-navigateend), and TV/history navigation
+ * (popstate / hashchange). Deduplicates bursts within 80ms.
  */
 export function onYouTubeNavigate(callback: NavigationCallback): () => void {
-  const handler = () => callback();
+  let lastFiredAt = 0;
+  const handler = () => {
+    const now = Date.now();
+    if (now - lastFiredAt < 80) return;
+    lastFiredAt = now;
+    callback();
+  };
   document.addEventListener('yt-navigate-finish', handler);
-  return () => document.removeEventListener('yt-navigate-finish', handler);
+  document.addEventListener('state-navigateend', handler);
+  window.addEventListener('state-navigateend', handler);
+  window.addEventListener('popstate', handler);
+  window.addEventListener('hashchange', handler);
+
+  // Navigation API catches history.pushState / Shorts swipes natively without polling
+  const navApi = (window as unknown as {
+    navigation?: {
+      addEventListener?: (type: string, listener: () => void) => void;
+      removeEventListener?: (type: string, listener: () => void) => void;
+    };
+  }).navigation;
+  navApi?.addEventListener?.('navigatesuccess', handler);
+
+  return () => {
+    document.removeEventListener('yt-navigate-finish', handler);
+    document.removeEventListener('state-navigateend', handler);
+    window.removeEventListener('state-navigateend', handler);
+    window.removeEventListener('popstate', handler);
+    window.removeEventListener('hashchange', handler);
+    navApi?.removeEventListener?.('navigatesuccess', handler);
+  };
 }
 
 // ----- Auto-skip state machine (opt-in) -----
@@ -132,22 +168,42 @@ function detachAdWatchers(): void {
   resetAdTracking();
 }
 
+function getEffectiveAdOptions(config: PlayerObserverConfig = currentConfig): AdEffectsOptions {
+  return {
+    ...config.effects,
+    revealSkipButton: config.effects.revealSkipButton ?? !config.autoSkip,
+  };
+}
+
+function isPureCurtainMutation(mutations: MutationRecord[]): boolean {
+  if (mutations.length === 0) return false;
+  return mutations.every(
+    m =>
+      m.type === 'childList' &&
+      Array.from(m.addedNodes).every(n => n instanceof Element && n.hasAttribute(CURTAIN_ATTR)) &&
+      Array.from(m.removedNodes).every(n => n instanceof Element && n.hasAttribute(CURTAIN_ATTR)),
+  );
+}
+
 function ensureAdModuleObserver(player: Element, onSkip?: AutoSkipCallback): void {
   const target =
-    player.querySelector('.ytp-ad-module, .video-ads, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout') ??
-    player;
+    player.querySelector(
+      '.ytp-ad-module, .video-ads, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-action-interstitial, ytm-ad-player-overlay-renderer, ytlr-ad-overlay'
+    ) ?? player;
   if (adModuleObserver && adModuleTarget === target) return;
 
   if (adModuleObserver) {
     adModuleObserver.disconnect();
   }
   adModuleTarget = target;
-  adModuleObserver = new MutationObserver(() => {
+  adModuleObserver = new MutationObserver((mutations) => {
+    if (isPureCurtainMutation(mutations)) return;
     scheduleFrameCheck(player, onSkip);
   });
   adModuleObserver.observe(target, {
     childList: true,
     subtree: true,
+    characterData: true,
     attributes: true,
     attributeFilter: ['style', 'class', 'disabled', 'aria-disabled', 'hidden'],
   });
@@ -164,14 +220,14 @@ export function startPlayerObserver(config: PlayerObserverConfig): void {
     return;
   }
 
-  // Retry up to 10 times over 5 seconds if player DOM hasn't rendered yet
+  // Retry up to 20 times over 10 seconds if player DOM hasn't rendered yet (covers slow mobile/TV connections)
   let retries = 0;
   const tryAttach = () => {
     attachRetryTimer = null;
     const player = getPlayerElement();
     if (player) {
       attachAutoSkip(player, config.onSkip);
-    } else if (retries < 10) {
+    } else if (retries < 20) {
       retries++;
       attachRetryTimer = setTimeout(tryAttach, 500);
     }
@@ -205,8 +261,8 @@ export function updatePlayerObserverConfig(config: PlayerObserverConfig): void {
   const player = getPlayerElement();
   if (player) {
     const adActive = isAdShowing(player);
-    syncAdEffects(player, adActive, currentConfig.effects);
-    if (!currentConfig.autoSkip) {
+    syncAdEffects(player, adActive, getEffectiveAdOptions());
+    if (!currentConfig.autoSkip && !currentConfig.effects.dimAds) {
       detachAdWatchers();
     } else {
       evaluateAdState(player, currentConfig.onSkip);
@@ -263,7 +319,12 @@ function attachAutoSkip(player: Element, onSkip?: AutoSkipCallback): void {
     for (const mutation of mutations) {
       if (mutation.type === 'attributes' && mutation.attributeName === 'class') {
         const currentClass = stripDimClass(player.className.toString());
-        if (currentClass === lastEvaluatedClass) return;
+        const dimMissing =
+          currentConfig.effects.enabled &&
+          currentConfig.effects.dimAds &&
+          !player.classList.contains(DIM_CLASS) &&
+          isAdShowing(player);
+        if (currentClass === lastEvaluatedClass && !dimMissing) return;
         schedulePlayerEval(player, onSkip);
         return;
       }
@@ -285,9 +346,10 @@ function evaluateAdState(player: Element, onSkip?: AutoSkipCallback): void {
   const now = Date.now();
 
   // Always sync audio muting & video dimming first (works even when autoSkip is OFF)
-  syncAdEffects(player, adActive, currentConfig.effects);
+  syncAdEffects(player, adActive, getEffectiveAdOptions());
 
-  if (!currentConfig.autoSkip) {
+  const needsAdWatchers = currentConfig.autoSkip || currentConfig.effects.dimAds;
+  if (!needsAdWatchers) {
     return;
   }
 
@@ -342,15 +404,16 @@ function attemptSkip(player: Element, onSkip?: AutoSkipCallback): void {
   const adActive = isAdShowing(player);
   const now = Date.now();
 
-  syncAdEffects(player, adActive, currentConfig.effects);
+  syncAdEffects(player, adActive, getEffectiveAdOptions());
 
-  if (!currentConfig.autoSkip) {
+  if (!currentConfig.autoSkip && !currentConfig.effects.dimAds) {
     detachAdWatchers();
     return;
   }
 
   if (!adActive) {
     resetAdTracking();
+    clearSkipButtonElevation(player);
     if (skipState === 'watching_ad' || skipState === 'cooldown') {
       skipState = 'watching_consecutive';
       adGoneSince = now;
@@ -369,6 +432,14 @@ function attemptSkip(player: Element, onSkip?: AutoSkipCallback): void {
   // Hard timeout after 30s of continuous ad playback (e.g. unskippable ad)
   if (adActiveSince > 0 && now - adActiveSince > MAX_AD_WAIT_MS) {
     detachAdWatchers();
+    return;
+  }
+
+  // Manual Mode with Dimming: reveal the ready Skip button above the blackout curtain without clicking it
+  if (!currentConfig.autoSkip) {
+    if (currentConfig.effects.dimAds) {
+      syncSkipButtonVisibility(player);
+    }
     return;
   }
 
@@ -394,6 +465,7 @@ function attemptSkip(player: Element, onSkip?: AutoSkipCallback): void {
   }
 
   clickSkipButton(button);
+  clearSkipButtonElevation(player);
   if (!countedCurrentAd) {
     countedCurrentAd = true;
     lastSkippedButton = button;

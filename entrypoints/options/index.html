@@ -89,12 +89,34 @@
       <div class="setting-row">
         <div class="setting-info">
           <span class="setting-label">Dim video during ads</span>
-          <p class="hint">Opaquely darkens the ad player while keeping the Skip button visible.</p>
+          <p class="hint">Covers the ad player with a black overlay while keeping the Skip button visible.</p>
         </div>
         <label class="switch" for="dim-ads">
           <input type="checkbox" id="dim-ads" />
           <span class="slider"></span>
         </label>
+        <span class="save-check" aria-hidden="true">✓</span>
+      </div>
+      <div class="setting-row" id="dim-opacity-row">
+        <div class="setting-info">
+          <div class="setting-label-row">
+            <label class="setting-label" for="dim-opacity">Blackout opacity</label>
+            <span class="setting-value-badge" id="dim-opacity-value">100%</span>
+          </div>
+          <p class="hint">Controls how opaque the black ad overlay appears (100% = solid black).</p>
+        </div>
+        <div class="range-control">
+          <input
+            type="range"
+            id="dim-opacity"
+            class="range-input"
+            min="10"
+            max="100"
+            step="5"
+            value="100"
+            aria-label="Blackout opacity"
+          />
+        </div>
         <span class="save-check" aria-hidden="true">✓</span>
       </div>
       <div class="setting-row">
@@ -230,7 +252,7 @@
 
     <footer>
       <p>
-        <strong>Ski Extension</strong> v<span id="version">1.0.3</span> ·
+        <strong>Ski Extension</strong> v<span id="version">1.0.4</span> ·
         <a href="https://github.com/WinterJackson/ski" target="_blank" rel="noopener">GitHub</a> ·
         Built by <a href="https://github.com/WinterJackson" target="_blank" rel="noopener">Winter Jackson</a>, under <a href="https://xinteck.co.ke/" target="_blank" rel="noopener">Xinteck Digital Solutions</a>.
       </p>

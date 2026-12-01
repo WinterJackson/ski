@@ -6,6 +6,12 @@
 
 import { serializeKeyCombo, keyComboFromEvent } from '../../src/shared/keycombo';
 import {
+  isMobileTouchDevice,
+  isSmartTVDevice,
+  ensureDeviceAutoSkipDefault,
+  markDeviceAutoSkipConfigured,
+} from '../../src/shared/device';
+import {
   loadSettings,
   saveSettings,
   loadStats,
@@ -32,6 +38,9 @@ const showToastCheckbox = document.getElementById('show-toast') as HTMLInputElem
 const autoSkipCheckbox = document.getElementById('auto-skip') as HTMLInputElement;
 const muteAdsCheckbox = document.getElementById('mute-ads') as HTMLInputElement;
 const dimAdsCheckbox = document.getElementById('dim-ads') as HTMLInputElement;
+const dimOpacityRow = document.getElementById('dim-opacity-row') as HTMLElement;
+const dimOpacityInput = document.getElementById('dim-opacity') as HTMLInputElement;
+const dimOpacityValueEl = document.getElementById('dim-opacity-value') as HTMLElement;
 const trackHistoryCheckbox = document.getElementById('track-history') as HTMLInputElement;
 const versionEl = document.getElementById('version') as HTMLElement;
 
@@ -77,8 +86,9 @@ let isRecording = false;
 let currentSettings: SkiSettings;
 let isFirstLoad = true;
 
-// Detect touch device
-const isTouchDevice = navigator.maxTouchPoints > 0;
+// Detect touch device or Smart TV / Leanback browser
+const isTouchDevice = isMobileTouchDevice();
+const isTVDevice = isSmartTVDevice();
 
 // ── Theme Management ─────────────────────────────────────────────────
 
@@ -164,8 +174,8 @@ function initWelcomeCard(): void {
   if (localStorage.getItem('ski-welcome-dismissed')) return;
   welcomeCard.hidden = false;
 
-  // Customize message for touch devices
-  if (isTouchDevice) {
+  // Customize message for touch devices (phones/tablets) and Smart TVs
+  if (isTouchDevice || isTVDevice) {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'Tab';
     welcomeText.replaceChildren(
@@ -186,15 +196,19 @@ async function init(): Promise<void> {
   const manifest = browser.runtime.getManifest();
   versionEl.textContent = manifest.version ?? '1.0.0';
 
-  // Load settings and stats in parallel
-  const [settings, stats] = await Promise.all([loadSettings(), loadStats()]);
-  currentSettings = settings;
+  // Load settings and stats in parallel, and apply phone/tablet/TV Auto-Skip default if first run
+  const [loadedSettings, stats] = await Promise.all([loadSettings(), loadStats()]);
+  currentSettings = await ensureDeviceAutoSkipDefault(loadedSettings);
 
-  // Touch device adaptive UI
-  if (isTouchDevice) {
+  // Touch / Smart TV adaptive UI
+  if (isTouchDevice || isTVDevice) {
     touchBanner.hidden = false;
     autoSkipRec.hidden = false;
     hotkeyHintMobile.hidden = false;
+    if (isTVDevice) {
+      touchBanner.textContent =
+        '📺 Smart TV / Leanback mode detected — Auto-Skip is recommended so ads skip without needing a keyboard.';
+    }
   }
 
   // Welcome card
@@ -202,6 +216,16 @@ async function init(): Promise<void> {
 
   updateUI();
   updateStats(stats);
+}
+
+function renderDimOpacityControl(opacity: number, isDisabled: boolean): void {
+  const clamped = Math.min(100, Math.max(10, Math.round(opacity)));
+  const progress = ((clamped - 10) / 90) * 100;
+  dimOpacityInput.value = String(clamped);
+  dimOpacityInput.style.setProperty('--range-progress', `${progress}%`);
+  dimOpacityInput.disabled = isDisabled;
+  dimOpacityValueEl.textContent = `${clamped}%`;
+  dimOpacityRow?.classList.toggle('is-disabled', isDisabled);
 }
 
 function updateUI(): void {
@@ -225,6 +249,10 @@ function updateUI(): void {
   muteAdsCheckbox.disabled = !currentSettings.enabled;
   dimAdsCheckbox.disabled = !currentSettings.enabled;
   showToastCheckbox.disabled = !currentSettings.enabled;
+  renderDimOpacityControl(
+    currentSettings.dimOpacity,
+    !currentSettings.enabled || !currentSettings.dimAds
+  );
 
   // Show conflict warning
   conflictWarning.hidden = !hasYouTubeConflict(currentSettings);
@@ -399,6 +427,7 @@ document.addEventListener('keydown', async (event: KeyboardEvent) => {
   event.stopPropagation();
 
   const combo = keyComboFromEvent(event);
+  if (!combo.code || combo.code === 'Unidentified') return;
 
   currentSettings = {
     ...currentSettings,
@@ -460,7 +489,8 @@ showToastCheckbox.addEventListener('change', async () => {
 
 autoSkipCheckbox.addEventListener('change', async () => {
   currentSettings.autoSkip = autoSkipCheckbox.checked;
-  await saveSettings({ autoSkip: currentSettings.autoSkip });
+  await markDeviceAutoSkipConfigured();
+  await saveSettings({ autoSkip: currentSettings.autoSkip, autoSkipConfigured: true });
   showSaveConfirm(autoSkipCheckbox);
 });
 
@@ -472,8 +502,26 @@ muteAdsCheckbox.addEventListener('change', async () => {
 
 dimAdsCheckbox.addEventListener('change', async () => {
   currentSettings.dimAds = dimAdsCheckbox.checked;
+  renderDimOpacityControl(
+    currentSettings.dimOpacity,
+    !currentSettings.enabled || !currentSettings.dimAds
+  );
   await saveSettings({ dimAds: currentSettings.dimAds });
   showSaveConfirm(dimAdsCheckbox);
+});
+
+dimOpacityInput.addEventListener('input', () => {
+  const nextOpacity = Number(dimOpacityInput.value);
+  currentSettings.dimOpacity = nextOpacity;
+  renderDimOpacityControl(nextOpacity, !currentSettings.enabled || !currentSettings.dimAds);
+});
+
+dimOpacityInput.addEventListener('change', async () => {
+  const nextOpacity = Math.min(100, Math.max(10, Math.round(Number(dimOpacityInput.value))));
+  currentSettings.dimOpacity = nextOpacity;
+  renderDimOpacityControl(nextOpacity, !currentSettings.enabled || !currentSettings.dimAds);
+  await saveSettings({ dimOpacity: nextOpacity });
+  showSaveConfirm(dimOpacityInput);
 });
 
 trackHistoryCheckbox.addEventListener('change', async () => {

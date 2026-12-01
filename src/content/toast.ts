@@ -11,6 +11,8 @@
  * - Flicker-free in-place text updates (never blinks or tears down DOM during skipping)
  */
 
+import { isMobileTouchDevice, isSmartTVDevice } from '../shared/device';
+
 /** How long the completion toast stays visible (ms) */
 const TOAST_DURATION_MS = 2000;
 
@@ -44,11 +46,11 @@ function isYouTubeDark(): boolean {
 
 /** Detect if viewing on a small screen */
 function isMobileView(): boolean {
-  return window.innerWidth < 768 || navigator.maxTouchPoints > 0;
+  return window.innerWidth < 768 || isMobileTouchDevice();
 }
 
 /** Build the shadow DOM styles */
-function buildStyles(isDark: boolean, isMobile: boolean): string {
+function buildStyles(isDark: boolean, isMobile: boolean, isTV: boolean): string {
   const bg = isDark
     ? 'rgba(22, 22, 24, 0.92)'
     : 'rgba(255, 255, 255, 0.92)';
@@ -56,9 +58,16 @@ function buildStyles(isDark: boolean, isMobile: boolean): string {
   const borderColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
   const shadowColor = isDark ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.12)';
 
-  const position = isMobile
-    ? 'bottom: 16px; left: 50%; transform: translateX(-50%);'
-    : 'bottom: 24px; right: 24px;';
+  const position = isTV
+    ? 'bottom: 48px; right: 48px;'
+    : isMobile
+      ? 'bottom: 16px; left: 50%; transform: translateX(-50%);'
+      : 'bottom: 24px; right: 24px;';
+
+  const padding = isTV ? '14px 22px 16px 18px' : '10px 16px 12px 14px';
+  const fontSize = isTV ? '18px' : '14px';
+  const iconSize = isTV ? '20px' : '16px';
+  const maxWidth = isTV ? '420px' : isMobile ? 'calc(100vw - 32px)' : '300px';
 
   return `
     :host {
@@ -76,8 +85,8 @@ function buildStyles(isDark: boolean, isMobile: boolean): string {
       border: 1px solid ${borderColor};
       border-left: 3px solid #3ea6ff;
       border-radius: 12px;
-      padding: 10px 16px 12px 14px;
-      font-size: 14px;
+      padding: ${padding};
+      font-size: ${fontSize};
       font-weight: 500;
       line-height: 1.4;
       box-shadow: 0 4px 20px ${shadowColor};
@@ -89,7 +98,7 @@ function buildStyles(isDark: boolean, isMobile: boolean): string {
       flex-direction: column;
       gap: 6px;
       min-width: 160px;
-      max-width: 300px;
+      max-width: ${maxWidth};
     }
     .toast.visible {
       opacity: 1;
@@ -101,7 +110,7 @@ function buildStyles(isDark: boolean, isMobile: boolean): string {
       gap: 8px;
     }
     .toast-icon {
-      font-size: 16px;
+      font-size: ${iconSize};
       flex-shrink: 0;
     }
     .toast-text {
@@ -149,7 +158,8 @@ function buildStyles(isDark: boolean, isMobile: boolean): string {
  */
 export function showToast(message = 'Ad skipped ⏭', autoDismiss = true): void {
   const isDark = isYouTubeDark();
-  const isMobile = isMobileView();
+  const isTV = isSmartTVDevice();
+  const isMobile = !isTV && isMobileView();
 
   // Create or recreate the shadow host (if detached)
   if (!shadowHost || !shadowHost.isConnected) {
@@ -167,7 +177,7 @@ export function showToast(message = 'Ad skipped ⏭', autoDismiss = true): void 
     shadowRootRef.replaceChildren();
 
     const style = document.createElement('style');
-    style.textContent = buildStyles(isDark, isMobile);
+    style.textContent = buildStyles(isDark, isMobile, isTV);
 
     toastEl = document.createElement('div');
     toastEl.className = 'toast';

@@ -100,6 +100,42 @@ describe('detector with fixtures', () => {
       `);
       expect(getPlayerElement()).toBeNull();
     });
+
+    it('prefers inner .html5-video-player over outer ytm-player wrapper on mobile', () => {
+      loadFixture(`
+        <ytm-player>
+          <div class="html5-video-player">
+            <video></video>
+          </div>
+        </ytm-player>
+      `);
+      const player = getPlayerElement();
+      expect(player?.classList.contains('html5-video-player')).toBe(true);
+    });
+
+    it('detects #shorts-player and YouTube TV Leanback (ytlr-skip-ad-button) skip buttons', () => {
+      loadFixture(`
+        <ytlr-player class="ad-showing">
+          <ytlr-ad-overlay>
+            <ytlr-skip-ad-button role="button" style="display: block;">Skip</ytlr-skip-ad-button>
+          </ytlr-ad-overlay>
+        </ytlr-player>
+      `);
+      expect(isAdShowing()).toBe(true);
+      const btn = findSkipButton();
+      expect(btn).not.toBeNull();
+      expect(btn?.tagName).toBe('YTLR-SKIP-AD-BUTTON');
+    });
+
+    it('prioritizes #shorts-player over hidden #movie_player on /shorts routes', () => {
+      window.history.replaceState({}, '', '/shorts/abc123');
+      loadFixture(`
+        <div id="movie_player" class="html5-video-player"></div>
+        <div id="shorts-player" class="html5-video-player"></div>
+      `);
+      expect(getPlayerElement()?.id).toBe('shorts-player');
+      window.history.replaceState({}, '', '/');
+    });
   });
 
   // ── findSkipButton ───────────────────────────────────────────────────
@@ -350,6 +386,24 @@ describe('detector with fixtures', () => {
       expect(getPlayerElement()).toBe(mainPlayer);
     });
 
+    it('detects post-ad .ytp-ad-action-interstitial thumbnail/website card even after an empty .ytp-ad-player-overlay and without ad-showing class', () => {
+      loadFixture(`
+        <div id="movie_player" class="html5-video-player">
+          <div class="ytp-ad-module">
+            <div class="ytp-ad-player-overlay"></div>
+            <div class="ytp-ad-action-interstitial">
+              <div class="ytp-ad-action-interstitial-card">Visit Advertiser</div>
+              <button class="ytp-skip-ad-button" style="display: block;">Skip</button>
+            </div>
+          </div>
+        </div>
+      `);
+      expect(isAdShowing()).toBe(true);
+      const btn = findSkipButton();
+      expect(btn).not.toBeNull();
+      expect(btn?.textContent?.trim()).toBe('Skip');
+    });
+
     it('ignores empty oval or countdown-only skip buttons', () => {
       const player = document.createElement('div');
       player.id = 'movie_player';
@@ -389,6 +443,23 @@ describe('detector with fixtures', () => {
       // Non-zero bounding rect + checkVisibility=true is visible
       el.getBoundingClientRect = () => ({ width: 80, height: 36, left: 0, top: 0 } as DOMRect);
       expect(isVisible(el)).toBe(true);
+    });
+
+    it('finds Skip button inside overlay ancestors that set pointer-events: none', () => {
+      loadFixture(`
+        <div id="movie_player" class="html5-video-player ad-showing">
+          <div class="ytp-ad-module" style="pointer-events: none;">
+            <div class="ytp-ad-player-overlay-layout" style="pointer-events: none;">
+              <div class="ytp-skip-ad" style="pointer-events: auto;">
+                <button class="ytp-skip-ad-button" style="display: block; pointer-events: auto;">Skip</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `);
+      const btn = findSkipButton();
+      expect(btn).not.toBeNull();
+      expect(btn?.classList.contains('ytp-skip-ad-button')).toBe(true);
     });
   });
 });

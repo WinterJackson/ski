@@ -5,6 +5,27 @@ All notable changes to Ski Extension will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] - 2026-12-01
+
+### Added
+- **Solid Blackout Curtain & Blackout Opacity Slider** (`dimOpacity`, `10%–100%`, default `100%` solid `#000000`): dual `::after` + dedicated `<div data-ski-curtain="true">` overlay with live opacity slider in Options and quick **Dim Ads** toggle in the toolbar Popup
+- **Mobile Web (`m.youtube.com`), Shorts (`/shorts/...`), and Smart TV (`youtube.com/tv`) Support**:
+  - Added `src/shared/device.ts` with per-device local initialization (`ski_device_autoskip_init` in `browser.storage.local`) so phones, tablets (even in Desktop-site mode), and Smart TV browsers default **Auto-Skip** to `ON` on first run even on synced accounts, while touchscreen laptops remain in Manual mode
+  - Responsive popup width (`280px–360px`), 10-foot Smart TV toast scaling with safe overscan margins, and D-Pad `:focus-visible` styling
+  - Smart TV remote control keys (`MediaTrackNext`, `MediaFastForward`, `ColorF0Red`–`ColorF3Blue`, and context-aware `Enter`/`OK`) via `event.key` fallback when `event.code` is empty
+  - Leanback (`ytlr-*`) selectors, SPA navigation listeners (`state-navigateend`, `popstate`, `hashchange`, `navigatesuccess`), and extended 10s player-attach retry window
+
+### Changed
+- Prioritized `#shorts-player` on `/shorts` routes and `.html5-video-player:not(#inline-preview-player)` over outer `ytm-player` wrappers in `getPlayerElement()` and `ski-main.js`
+- Mode-aware blackout stacking: **Auto-Skip Mode** locks the blackout curtain completely solid without elevating ad UI; **Manual Mode** keeps the Skip button elevated above the curtain while keeping full-player overlay and interstitial card backdrops hidden
+- Moved hotkey listener to `window` capture phase with `stopImmediatePropagation()`, Shadow DOM target inspection (`composedPath()`), and faster 120ms escalation guarded by `!video.ended && video.readyState >= 2`
+
+### Fixed
+- Fixed Manual Mode Skip button visibility and hotkey clicks when YouTube overlay wrappers set `pointer-events: none` (`isVisible()` now checks `pointer-events: none` only on the button itself) or update countdown text via `characterData`
+- Prevented post-ad `.ytp-ad-action-interstitial` thumbnail/website-link cards from showing a white background by adding interstitial containers to `isAdShowing()` (`querySelectorAll`), `AD_WRAPPER_SELECTORS`, and `adModuleObserver`
+- Added `.ytp-ad-badge__text--clean-player` pod-counter matching (`MULTI_AD_HOLD_MS`) and `playerObserver` recovery if YouTube overwrites `player.className`
+- Removed redundant ancestor `.click()` calls in `clickAllSkipElements()` that could corrupt Ad 1 → Ad 2 transitions
+
 ## [1.0.3] - 2026-12-01
 
 ### Added
