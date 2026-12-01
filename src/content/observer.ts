@@ -18,12 +18,19 @@ import {
   getPlayerElement,
   seekAdVideoIfStillShowing,
 } from './detector';
+import { syncAdEffects, clearAdEffects, type AdEffectsOptions } from './adEffects';
 
 /** Callback for when navigation occurs */
 export type NavigationCallback = () => void;
 
 /** Callback for when auto-skip fires */
 export type AutoSkipCallback = () => void;
+
+export interface PlayerObserverConfig {
+  autoSkip: boolean;
+  effects: AdEffectsOptions;
+  onSkip?: AutoSkipCallback;
+}
 
 /**
  * Listen for YouTube SPA navigation events.
@@ -51,6 +58,8 @@ let safetyPollTimer: ReturnType<typeof setInterval> | null = null;
 let attachRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let escalationTimer: ReturnType<typeof setTimeout> | null = null;
 let rafId: number | null = null;
+let playerEvalRafId: number | null = null;
+let lastEvaluatedClass: string | null = null;
 
 let skipState: SkipState = 'idle';
 let cooldownUntil = 0;
@@ -60,23 +69,42 @@ let countedCurrentAd = false;
 let lastSkippedButton: HTMLElement | null = null;
 let sawGapAfterSkip = false;
 
+let currentConfig: PlayerObserverConfig = {
+  autoSkip: false,
+  effects: { enabled: true, muteAds: false, dimAds: false },
+};
+
+function stripDimClass(className: string): string {
+  return className.replace(/\bski-ad-dim\b/g, '').replace(/\s+/g, ' ').trim();
+}
+
 function resetAdTracking(): void {
   countedCurrentAd = false;
   lastSkippedButton = null;
   sawGapAfterSkip = false;
 }
 
+function requestNextFrame(fn: () => void): number {
+  if (typeof requestAnimationFrame === 'function') {
+    return requestAnimationFrame(fn);
+  }
+  return setTimeout(fn, 16) as unknown as number;
+}
+
+function cancelScheduledFrame(id: number): void {
+  if (typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(id);
+  } else {
+    clearTimeout(id);
+  }
+}
+
 function scheduleFrameCheck(player: Element, onSkip?: AutoSkipCallback): void {
   if (rafId !== null) return;
-  const run = () => {
+  rafId = requestNextFrame(() => {
     rafId = null;
     attemptSkip(player, onSkip);
-  };
-  if (typeof requestAnimationFrame === 'function') {
-    rafId = requestAnimationFrame(run);
-  } else {
-    rafId = setTimeout(run, 16) as unknown as number;
-  }
+  });
 }
 
 function detachAdWatchers(): void {
@@ -94,11 +122,7 @@ function detachAdWatchers(): void {
     escalationTimer = null;
   }
   if (rafId !== null) {
-    if (typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(rafId);
-    } else {
-      clearTimeout(rafId);
-    }
+    cancelScheduledFrame(rafId);
     rafId = null;
   }
   skipState = 'idle';
@@ -109,7 +133,9 @@ function detachAdWatchers(): void {
 }
 
 function ensureAdModuleObserver(player: Element, onSkip?: AutoSkipCallback): void {
-  const target = player.querySelector('.ytp-ad-module, .video-ads') ?? player;
+  const target =
+    player.querySelector('.ytp-ad-module, .video-ads, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout') ??
+    player;
   if (adModuleObserver && adModuleTarget === target) return;
 
   if (adModuleObserver) {
@@ -128,11 +154,15 @@ function ensureAdModuleObserver(player: Element, onSkip?: AutoSkipCallback): voi
 }
 
 /**
- * Start the auto-skip observer. It watches the player for ad state
- * and clicks the skip button as soon as it becomes visible/clickable.
+ * Start watching the YouTube player for ad state (auto-skip, auto-mute, dimming).
  */
-export function startAutoSkip(onSkip?: AutoSkipCallback): void {
+export function startPlayerObserver(config: PlayerObserverConfig): void {
   stopAutoSkip();
+  currentConfig = config;
+
+  if (!config.effects.enabled || (!config.autoSkip && !config.effects.muteAds && !config.effects.dimAds)) {
+    return;
+  }
 
   // Retry up to 10 times over 5 seconds if player DOM hasn't rendered yet
   let retries = 0;
@@ -140,7 +170,7 @@ export function startAutoSkip(onSkip?: AutoSkipCallback): void {
     attachRetryTimer = null;
     const player = getPlayerElement();
     if (player) {
-      attachAutoSkip(player, onSkip);
+      attachAutoSkip(player, config.onSkip);
     } else if (retries < 10) {
       retries++;
       attachRetryTimer = setTimeout(tryAttach, 500);
@@ -149,24 +179,92 @@ export function startAutoSkip(onSkip?: AutoSkipCallback): void {
   tryAttach();
 }
 
-/** Stop the auto-skip observer, inner watchers, and any pending timers */
+/**
+ * Update observer config live without tearing down the player observer unless needed.
+ */
+export function updatePlayerObserverConfig(config: PlayerObserverConfig): void {
+  const wasNeeded =
+    currentConfig.effects.enabled &&
+    (currentConfig.autoSkip || currentConfig.effects.muteAds || currentConfig.effects.dimAds);
+  const isNeeded =
+    config.effects.enabled &&
+    (config.autoSkip || config.effects.muteAds || config.effects.dimAds);
+
+  currentConfig = config;
+
+  if (!isNeeded) {
+    stopAutoSkip();
+    return;
+  }
+
+  if (!wasNeeded || !playerObserver) {
+    startPlayerObserver(config);
+    return;
+  }
+
+  const player = getPlayerElement();
+  if (player) {
+    const adActive = isAdShowing(player);
+    syncAdEffects(player, adActive, currentConfig.effects);
+    if (!currentConfig.autoSkip) {
+      detachAdWatchers();
+    } else {
+      evaluateAdState(player, currentConfig.onSkip);
+    }
+  }
+}
+
+/**
+ * Start the auto-skip observer (backwards-compatible wrapper).
+ */
+export function startAutoSkip(onSkip?: AutoSkipCallback): void {
+  startPlayerObserver({
+    autoSkip: true,
+    effects: currentConfig.effects,
+    onSkip,
+  });
+}
+
+/** Stop all player/ad observers, timers, and restore any active ad effects */
 export function stopAutoSkip(): void {
   if (attachRetryTimer) {
     clearTimeout(attachRetryTimer);
     attachRetryTimer = null;
   }
+  if (playerEvalRafId !== null) {
+    cancelScheduledFrame(playerEvalRafId);
+    playerEvalRafId = null;
+  }
+  lastEvaluatedClass = null;
   if (playerObserver) {
     playerObserver.disconnect();
     playerObserver = null;
   }
+  clearAdEffects(getPlayerElement());
   detachAdWatchers();
 }
 
+function schedulePlayerEval(player: Element, onSkip?: AutoSkipCallback): void {
+  if (playerEvalRafId !== null) return;
+  playerEvalRafId = requestNextFrame(() => {
+    playerEvalRafId = null;
+    if (!playerObserver) return;
+    if (!player.isConnected) {
+      startPlayerObserver(currentConfig);
+      return;
+    }
+    evaluateAdState(player, onSkip);
+  });
+}
+
 function attachAutoSkip(player: Element, onSkip?: AutoSkipCallback): void {
+  lastEvaluatedClass = null;
   playerObserver = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       if (mutation.type === 'attributes' && mutation.attributeName === 'class') {
-        evaluateAdState(player, onSkip);
+        const currentClass = stripDimClass(player.className.toString());
+        if (currentClass === lastEvaluatedClass) return;
+        schedulePlayerEval(player, onSkip);
         return;
       }
     }
@@ -182,8 +280,16 @@ function attachAutoSkip(player: Element, onSkip?: AutoSkipCallback): void {
 }
 
 function evaluateAdState(player: Element, onSkip?: AutoSkipCallback): void {
-  const adActive = player.classList.contains(AD_SHOWING_CLASS) || isAdShowing();
+  lastEvaluatedClass = stripDimClass(player.className.toString());
+  const adActive = isAdShowing(player);
   const now = Date.now();
+
+  // Always sync audio muting & video dimming first (works even when autoSkip is OFF)
+  syncAdEffects(player, adActive, currentConfig.effects);
+
+  if (!currentConfig.autoSkip) {
+    return;
+  }
 
   if (adActive) {
     adGoneSince = 0;
@@ -229,12 +335,19 @@ function checkForNewAdWhileShowing(): void {
 
 function attemptSkip(player: Element, onSkip?: AutoSkipCallback): void {
   if (!player.isConnected) {
-    startAutoSkip(onSkip);
+    startPlayerObserver(currentConfig);
     return;
   }
 
-  const adActive = player.classList.contains(AD_SHOWING_CLASS) || isAdShowing();
+  const adActive = isAdShowing(player);
   const now = Date.now();
+
+  syncAdEffects(player, adActive, currentConfig.effects);
+
+  if (!currentConfig.autoSkip) {
+    detachAdWatchers();
+    return;
+  }
 
   if (!adActive) {
     resetAdTracking();

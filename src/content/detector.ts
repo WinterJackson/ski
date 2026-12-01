@@ -17,9 +17,7 @@
 
 import {
   SKIP_BUTTON_SELECTORS,
-  PLAYER_SELECTOR,
   AD_SHOWING_CLASS,
-  AD_CONTAINER_SELECTORS,
   SKIP_STRINGS,
   SKIP_ARIA_PATTERNS,
 } from './selectors';
@@ -86,55 +84,57 @@ async function saveLearnedSelector(selector: string): Promise<void> {
  */
 export function getPlayerElement(): Element | null {
   return (
-    document.querySelector('#movie_player.ad-showing, .html5-video-player.ad-showing') ??
+    document.querySelector('#movie_player.ad-showing, .html5-video-player.ad-showing:not(#inline-preview-player)') ??
     document.getElementById('movie_player') ??
     document.querySelector('ytm-player') ??
-    document.querySelector('.html5-video-player') ??
+    document.querySelector('.html5-video-player:not(#inline-preview-player)') ??
     document.querySelector('.player-container')
   );
 }
 
+const AD_CLASS_PATTERN = /\bad-\w*(?:show|play|active|interrupt)/i;
+const ACTIVE_AD_OVERLAY_SELECTOR = '.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout';
+
 /**
  * Check if the player is currently showing an ad.
  *
- * Uses multiple detection strategies to survive YouTube renaming
- * the ad-showing class:
- * 1. Check for the known ad-showing class on the player
- * 2. Broader selector fallback for different player IDs
- * 3. Check for visible ad overlay containers inside the player
- * 4. Check for ad-related classes on the player (pattern match)
+ * Uses zero-layout detection strategies so it can run safely on player
+ * class mutations without triggering style recalculation or reflow:
+ * 1. Known `ad-showing` class on the player (O(1))
+ * 2. Direct player selector fallback
+ * 3. Pattern match for renamed `ad-*` classes on the player (O(1))
+ * 4. Active video-ad overlay containers inside the player (zero-layout check)
  */
-export function isAdShowing(): boolean {
-  const player = getPlayerElement();
+export function isAdShowing(playerOverride?: Element | null): boolean {
+  const player = playerOverride !== undefined ? playerOverride : getPlayerElement();
 
   // Strategy 1: Known ad-showing class on the player
   if (player && player.classList.contains(AD_SHOWING_CLASS)) return true;
 
-  // Strategy 2: Broader selector for different player structures
+  // Strategy 2: Direct player selector fallback (no wildcard [class*="..."] full-DOM scan)
   const adPlayer = document.querySelector(
-    '.html5-video-player.ad-showing, #movie_player.ad-showing, [class*="video-player"].ad-showing'
+    '#movie_player.ad-showing, .html5-video-player.ad-showing:not(#inline-preview-player), ytm-player.ad-showing'
   );
   if (adPlayer) return true;
 
-  // Strategy 3: Active video-ad overlay containers inside the player.
-  // Exclude .ytp-ad-overlay-container (companion/banner cards that persist over main video).
-  if (player) {
-    for (const sel of AD_CONTAINER_SELECTORS) {
-      if (sel === '.ytp-ad-overlay-container') continue;
-      try {
-        const overlay = player.querySelector<HTMLElement>(sel);
-        if (overlay && overlay.children.length > 0 && isVisible(overlay)) {
-          return true;
-        }
-      } catch { /* invalid selector */ }
-    }
+  // Strategy 3: Pattern match for ad-related classes on the player
+  // Catches renamed variants like "ad-active", "ad-interrupting", "ad-playing"
+  if (player && AD_CLASS_PATTERN.test(player.className.toString())) {
+    return true;
   }
 
-  // Strategy 4: Pattern match for ad-related classes on the player
-  // Catches renamed variants like "ad-active", "ad-interrupting", "ad-playing"
+  // Strategy 4: Active video-ad overlay containers inside the player.
+  // Excludes persistent wrappers (.ytp-ad-module, .video-ads, .ytp-ad-overlay-container)
+  // that can contain hidden/non-ad children during normal playback, and avoids layout reads.
   if (player) {
-    const cls = player.className.toString().toLowerCase();
-    if (/\bad-\w*show|\bad-\w*play|\bad-\w*active|\bad-\w*interrupt/.test(cls)) {
+    const overlay = player.querySelector<HTMLElement>(ACTIVE_AD_OVERLAY_SELECTOR);
+    if (
+      overlay &&
+      overlay.children.length > 0 &&
+      !overlay.hasAttribute('hidden') &&
+      overlay.style.display !== 'none' &&
+      overlay.style.visibility !== 'hidden'
+    ) {
       return true;
     }
   }
@@ -153,12 +153,13 @@ export function isAdShowing(): boolean {
  * 4. Heuristic discovery (self-healing — scores all candidate elements)
  */
 export function findSkipButton(): HTMLElement | null {
+  const player = getPlayerElement();
+
   // Gate: only search during ads
-  if (!isAdShowing()) {
+  if (!isAdShowing(player)) {
     return null;
   }
 
-  const player = getPlayerElement();
   const queryRoots: ParentNode[] = player ? [player, document] : [document];
 
   // Layer 1: Learned selectors (prefer player scope, fall back to document)
@@ -699,7 +700,7 @@ export function clickSkipButton(button: HTMLElement): void {
  */
 export function seekAdVideoIfStillShowing(): boolean {
   const player = getPlayerElement();
-  if (!player || !isAdShowing()) {
+  if (!player || !isAdShowing(player)) {
     return false;
   }
   const video = player.querySelector<HTMLVideoElement>('video');

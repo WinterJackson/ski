@@ -5,6 +5,23 @@ All notable changes to Ski Extension will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-01
+
+### Added
+- **Auto-Mute During Ads** (`muteAds`, enabled by default): silences `<video>` audio and syncs YouTube's speaker icon via `__ski_mute` (`moviePlayer.mute()` / `unMute()`) while ads play, restoring your exact pre-ad mute state afterward
+- **Opaque Player Container Dimming** (`dimAds`, opt-in): renders a GPU-composited blackout curtain (`rgba(0, 0, 0, 0.95)`) over the entire player container (`#movie_player`, `.html5-video-player`, `ytm-player`, `.player-container`) to obscure ad video, banners, and controls while keeping the Skip button visible above the curtain in Manual Mode
+- Mode-independent player observer (`startPlayerObserver()` / `updatePlayerObserverConfig()`) so Auto-Mute and Dimming work in both Manual Mode and Auto-Skip Mode without auto-clicking when `autoSkip` is off
+- **Mute Ads** toggle in the toolbar Popup and **Mute ads automatically** / **Dim video during ads** toggles in Options
+
+### Changed
+- Immediate-Enter / Debounced-Exit session state machine in `adEffects.ts`: keeps audio muted and the player container opaquely dimmed continuously across consecutive ads (`Ad 1 of 2` → transition gap → `Ad 2 of 2`) until the final ad finishes, using adaptive pod-counter hold durations
+- Excluded `#inline-preview-player` feed hover previews from `getPlayerElement()`
+- Ordered `yt-navigate-finish` cleanup to run `stopAutoSkip()` before `resetAdEffectsState()` so muted ad audio is restored before session memory resets
+
+### Fixed
+- Eliminated startup hang and layout thrashing by coalescing `playerObserver` mutations via `requestAnimationFrame`, skipping `ski-ad-dim`-only class mutations, removing full-DOM `[class*="video-player"]` scans, and replacing `getComputedStyle()`/`getBoundingClientRect()` inside `isAdShowing()` with zero-layout active-overlay checks (eliminating false positives on persistent `.ytp-ad-module`/`.video-ads` wrappers)
+- Guarded `ski-ad-dim` `classList` mutations and re-enforced `<video>.muted = true` if YouTube resets mute state when loading consecutive Ad 2
+
 ## [1.0.2] - 2026-11-28
 
 ### Added

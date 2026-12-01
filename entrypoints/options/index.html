@@ -77,6 +77,28 @@
       </div>
       <div class="setting-row">
         <div class="setting-info">
+          <span class="setting-label">Mute ads automatically</span>
+          <p class="hint">Silences ad audio during countdowns and unskippable ads, then restores your volume.</p>
+        </div>
+        <label class="switch" for="mute-ads">
+          <input type="checkbox" id="mute-ads" />
+          <span class="slider"></span>
+        </label>
+        <span class="save-check" aria-hidden="true">✓</span>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Dim video during ads</span>
+          <p class="hint">Opaquely darkens the ad player while keeping the Skip button visible.</p>
+        </div>
+        <label class="switch" for="dim-ads">
+          <input type="checkbox" id="dim-ads" />
+          <span class="slider"></span>
+        </label>
+        <span class="save-check" aria-hidden="true">✓</span>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
           <span class="setting-label">Show toast notification</span>
           <p class="hint">Brief confirmation after each skip.</p>
         </div>
@@ -208,7 +230,7 @@
 
     <footer>
       <p>
-        <strong>Ski Extension</strong> v<span id="version">1.0.2</span> ·
+        <strong>Ski Extension</strong> v<span id="version">1.0.3</span> ·
         <a href="https://github.com/WinterJackson/ski" target="_blank" rel="noopener">GitHub</a> ·
         Built by <a href="https://github.com/WinterJackson" target="_blank" rel="noopener">Winter Jackson</a>, under <a href="https://xinteck.co.ke/" target="_blank" rel="noopener">Xinteck Digital Solutions</a>.
       </p>

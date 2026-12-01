@@ -32,6 +32,10 @@ export interface SkiSettings {
   trackHistory: boolean;
   /** Whether auto-skip has been configured (first-run detection done) */
   autoSkipConfigured: boolean;
+  /** Automatically mute audio while an ad is playing and restore afterward */
+  muteAds: boolean;
+  /** Subtly dim the ad video frame while keeping the Skip button bright */
+  dimAds: boolean;
 }
 
 /** A single skip event recorded in the recent activity log */
@@ -89,6 +93,8 @@ export const DEFAULT_SETTINGS: SkiSettings = {
   donationSnoozedUntil: 0,
   trackHistory: false,
   autoSkipConfigured: false,
+  muteAds: true,
+  dimAds: false,
 };
 
 /** YouTube's own keyboard shortcuts — warn on conflict */
@@ -152,6 +158,12 @@ export function validateSettings(settings: Partial<SkiSettings>): SkiSettings {
     autoSkipConfigured: typeof settings.autoSkipConfigured === 'boolean'
       ? settings.autoSkipConfigured
       : DEFAULT_SETTINGS.autoSkipConfigured,
+    muteAds: typeof settings.muteAds === 'boolean'
+      ? settings.muteAds
+      : DEFAULT_SETTINGS.muteAds,
+    dimAds: typeof settings.dimAds === 'boolean'
+      ? settings.dimAds
+      : DEFAULT_SETTINGS.dimAds,
   };
 }
 

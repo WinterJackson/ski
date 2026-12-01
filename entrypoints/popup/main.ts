@@ -24,6 +24,7 @@ const powerHint = document.getElementById('power-hint') as HTMLElement;
 
 const subSection = document.getElementById('sub-section') as HTMLElement;
 const autoSkipToggle = document.getElementById('auto-skip-toggle') as HTMLInputElement;
+const muteAdsToggle = document.getElementById('mute-ads-toggle') as HTMLInputElement;
 
 const statsRow = document.getElementById('stats-row') as HTMLElement;
 const skipCountEl = document.getElementById('skip-count') as HTMLElement;
@@ -57,6 +58,7 @@ async function init(): Promise<void> {
   // Render initial UI state
   masterToggle.checked = settings.enabled;
   autoSkipToggle.checked = settings.autoSkip;
+  muteAdsToggle.checked = settings.muteAds;
   renderPowerState(settings);
 
   // Stats
@@ -90,6 +92,7 @@ function renderPowerState(settings: SkiSettings): void {
     subSection.classList.remove('disabled');
     statsRow.classList.remove('disabled');
     autoSkipToggle.disabled = false;
+    muteAdsToggle.disabled = false;
 
     if (isAutoSkip) {
       powerSubtitle.textContent = 'Auto-skipping ads';
@@ -115,6 +118,7 @@ function renderPowerState(settings: SkiSettings): void {
     subSection.classList.add('disabled');
     statsRow.classList.add('disabled');
     autoSkipToggle.disabled = true;
+    muteAdsToggle.disabled = true;
   }
 }
 
@@ -134,6 +138,14 @@ autoSkipToggle.addEventListener('change', async () => {
   cachedSettings.autoSkip = autoSkip;
   renderPowerState(cachedSettings);
   await saveSettings({ autoSkip });
+});
+
+// ── Toggle Mute Ads ──────────────────────────────────────────────────
+
+muteAdsToggle.addEventListener('change', async () => {
+  const muteAds = muteAdsToggle.checked;
+  cachedSettings.muteAds = muteAds;
+  await saveSettings({ muteAds });
 });
 
 // ── Open Full Settings ───────────────────────────────────────────────
@@ -167,6 +179,10 @@ browser.storage.onChanged.addListener(async (changes, areaName) => {
     if ('autoSkip' in changes) {
       cachedSettings.autoSkip = Boolean(changes.autoSkip.newValue ?? DEFAULT_SETTINGS.autoSkip);
       autoSkipToggle.checked = cachedSettings.autoSkip;
+    }
+    if ('muteAds' in changes) {
+      cachedSettings.muteAds = Boolean(changes.muteAds.newValue ?? DEFAULT_SETTINGS.muteAds);
+      muteAdsToggle.checked = cachedSettings.muteAds;
     }
     if ('keyCode' in changes || 'ctrlKey' in changes || 'altKey' in changes || 'shiftKey' in changes || 'metaKey' in changes) {
       cachedSettings = await loadSettings();

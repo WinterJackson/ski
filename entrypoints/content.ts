@@ -20,7 +20,13 @@ import {
   seekAdVideoIfStillShowing,
 } from '../src/content/detector';
 import { shouldTriggerSkip } from '../src/content/hotkey';
-import { onYouTubeNavigate, startAutoSkip, stopAutoSkip } from '../src/content/observer';
+import {
+  onYouTubeNavigate,
+  startPlayerObserver,
+  updatePlayerObserverConfig,
+  stopAutoSkip,
+} from '../src/content/observer';
+import { resetAdEffectsState } from '../src/content/adEffects';
 import { showToast, hideToast } from '../src/content/toast';
 import {
   loadSettings,
@@ -204,15 +210,24 @@ export default defineContentScript({
 
     document.addEventListener('keydown', onKeyDown, { capture: true });
 
-    // --- Auto-skip ---
-    let autoSkipActive = Boolean(settings.enabled && settings.autoSkip);
-    if (autoSkipActive) {
-      startAutoSkip(() => onSkipSuccess('auto'));
+    // --- Player observer (handles auto-skip, auto-mute, and dimming) ---
+    function getObserverConfig() {
+      return {
+        autoSkip: settings.autoSkip,
+        effects: {
+          enabled: settings.enabled,
+          muteAds: settings.muteAds,
+          dimAds: settings.dimAds,
+        },
+        onSkip: () => onSkipSuccess('auto'),
+      };
     }
+
+    startPlayerObserver(getObserverConfig());
 
     // --- SPA navigation: re-initialize when YouTube navigates ---
     onYouTubeNavigate(() => {
-      // Clean up any ongoing toast or escalation timer
+      // Clean up any ongoing toast, escalation timer, or ad effects
       if (manualEscalationTimer) {
         clearTimeout(manualEscalationTimer);
         manualEscalationTimer = null;
@@ -224,14 +239,10 @@ export default defineContentScript({
       toastActive = false;
       try { hideToast(); } catch { /* non-critical */ }
 
-      // Auto-skip needs to re-attach to the new player
-      autoSkipActive = Boolean(settings.enabled && settings.autoSkip);
-      if (autoSkipActive) {
-        stopAutoSkip();
-        startAutoSkip(() => onSkipSuccess('auto'));
-      } else {
-        stopAutoSkip();
-      }
+      // Stop observer & restore any active ad effects BEFORE resetting state
+      stopAutoSkip();
+      resetAdEffectsState();
+      startPlayerObserver(getObserverConfig());
     });
 
     // --- Live settings sync ---
@@ -261,16 +272,7 @@ export default defineContentScript({
         try { hideToast(); } catch { /* non-critical */ }
       }
 
-      // Only toggle auto-skip when the effective active state actually changes
-      const shouldRunAutoSkip = Boolean(settings.enabled && settings.autoSkip);
-      if (shouldRunAutoSkip !== autoSkipActive) {
-        autoSkipActive = shouldRunAutoSkip;
-        if (autoSkipActive) {
-          startAutoSkip(() => onSkipSuccess('auto'));
-        } else {
-          stopAutoSkip();
-        }
-      }
+      updatePlayerObserverConfig(getObserverConfig());
     });
   },
 });

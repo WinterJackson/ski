@@ -30,6 +30,8 @@ const conflictWarning = document.getElementById('conflict-warning') as HTMLEleme
 const extensionEnabledCheckbox = document.getElementById('extension-enabled') as HTMLInputElement;
 const showToastCheckbox = document.getElementById('show-toast') as HTMLInputElement;
 const autoSkipCheckbox = document.getElementById('auto-skip') as HTMLInputElement;
+const muteAdsCheckbox = document.getElementById('mute-ads') as HTMLInputElement;
+const dimAdsCheckbox = document.getElementById('dim-ads') as HTMLInputElement;
 const trackHistoryCheckbox = document.getElementById('track-history') as HTMLInputElement;
 const versionEl = document.getElementById('version') as HTMLElement;
 
@@ -214,10 +216,14 @@ function updateUI(): void {
   extensionEnabledCheckbox.checked = currentSettings.enabled;
   showToastCheckbox.checked = currentSettings.showToast;
   autoSkipCheckbox.checked = currentSettings.autoSkip;
+  muteAdsCheckbox.checked = currentSettings.muteAds;
+  dimAdsCheckbox.checked = currentSettings.dimAds;
   trackHistoryCheckbox.checked = currentSettings.trackHistory;
 
   // Dependent toggles are disabled when Ski itself is paused
   autoSkipCheckbox.disabled = !currentSettings.enabled;
+  muteAdsCheckbox.disabled = !currentSettings.enabled;
+  dimAdsCheckbox.disabled = !currentSettings.enabled;
   showToastCheckbox.disabled = !currentSettings.enabled;
 
   // Show conflict warning
@@ -456,6 +462,18 @@ autoSkipCheckbox.addEventListener('change', async () => {
   currentSettings.autoSkip = autoSkipCheckbox.checked;
   await saveSettings({ autoSkip: currentSettings.autoSkip });
   showSaveConfirm(autoSkipCheckbox);
+});
+
+muteAdsCheckbox.addEventListener('change', async () => {
+  currentSettings.muteAds = muteAdsCheckbox.checked;
+  await saveSettings({ muteAds: currentSettings.muteAds });
+  showSaveConfirm(muteAdsCheckbox);
+});
+
+dimAdsCheckbox.addEventListener('change', async () => {
+  currentSettings.dimAds = dimAdsCheckbox.checked;
+  await saveSettings({ dimAds: currentSettings.dimAds });
+  showSaveConfirm(dimAdsCheckbox);
 });
 
 trackHistoryCheckbox.addEventListener('change', async () => {

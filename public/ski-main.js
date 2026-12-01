@@ -23,4 +23,17 @@
       }
     } catch(e) {}
   });
+
+  // Sync YouTube's player mute icon state when Auto-Mute toggles audio
+  document.addEventListener('__ski_mute', function(e) {
+    try {
+      var moviePlayer = document.getElementById('movie_player');
+      if (!moviePlayer || !e || !e.detail) return;
+      if (e.detail.muted && typeof moviePlayer.mute === 'function') {
+        moviePlayer.mute();
+      } else if (!e.detail.muted && typeof moviePlayer.unMute === 'function') {
+        moviePlayer.unMute();
+      }
+    } catch(err) {}
+  });
 })();

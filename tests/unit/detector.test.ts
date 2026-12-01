@@ -71,6 +71,35 @@ describe('detector with fixtures', () => {
       loadFixture(FIXTURE_SKIPPABLE_AD);
       expect(isAdShowing()).toBe(true);
     });
+
+    it('detects active video-ad overlay without ad-showing class and without layout reads', () => {
+      loadFixture(`
+        <div id="movie_player" class="html5-video-player">
+          <div class="ytp-ad-module">
+            <div class="ytp-ad-player-overlay"><div>Ad</div></div>
+          </div>
+        </div>
+      `);
+      expect(isAdShowing()).toBe(true);
+    });
+
+    it('does not false-positive on non-ad wrapper children inside .ytp-ad-module', () => {
+      loadFixture(`
+        <div id="movie_player" class="html5-video-player">
+          <div class="video-ads ytp-ad-module">
+            <div class="ytp-ad-overlay-container"><div>Banner</div></div>
+          </div>
+        </div>
+      `);
+      expect(isAdShowing()).toBe(false);
+    });
+
+    it('ignores #inline-preview-player hover previews', () => {
+      loadFixture(`
+        <div id="inline-preview-player" class="html5-video-player ad-showing"></div>
+      `);
+      expect(getPlayerElement()).toBeNull();
+    });
   });
 
   // ── findSkipButton ───────────────────────────────────────────────────

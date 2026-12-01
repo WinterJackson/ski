@@ -14,7 +14,8 @@
   <img src="https://img.shields.io/badge/Chrome-Manifest_V3-34A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome MV3" />
   <img src="https://img.shields.io/badge/Firefox-Supported-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Firefox" />
   <img src="https://img.shields.io/badge/TypeScript-Ready-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Tests-75_Passing-success?style=for-the-badge" alt="Tests" />
+  <img src="https://img.shields.io/badge/Tests-94_Passing-success?style=for-the-badge" alt="Tests" />
+  <a href="https://github.com/WinterJackson/ski/releases/tag/v1.0.3"><img src="https://img.shields.io/badge/Version-v1.0.3-3ea6ff?style=for-the-badge" alt="Version v1.0.3" /></a>
 </p>
 
 <p align="center">
@@ -32,16 +33,16 @@
 
 ## ⚡ Why Ski Extension?
 
-Most tools that deal with ads use invasive tactics: injecting network filters, muting players, fast-forwarding video tracks to 16x, or running heavy background processes. These tricks routinely break, trigger anti-adblock countermeasures, and compromise browser performance.
+Most tools that deal with ads use invasive tactics: injecting network filters, fast-forwarding video tracks to 16x, or running heavy background processes. These tricks routinely break, trigger anti-adblock countermeasures, and compromise browser performance.
 
 **Ski Extension takes an honest, lightweight approach:**
-1. It listens for your hotkey in the capture phase.
-2. It detects YouTube's official **Skip Ad** button inside the video player.
-3. It dispatches a trusted click event directly to the button.
-4. **Nothing else changes.** Your player stays standard, stable, and compliant.
+1. It listens for your hotkey in the capture phase (or watches the player frame-debounced when Auto-Skip, Auto-Mute, or Dimming is enabled).
+2. During ads, it optionally silences ad audio (`Auto-Mute`) and/or covers the player container with an opaque blackout curtain while keeping the native **Skip** button visible above it.
+3. It detects YouTube's official **Skip Ad** button inside the video player and dispatches a realistic native click sequence.
+4. **Nothing invasive touches the video stream.** Your player stays standard, stable, and compliant.
 
 > [!TIP]
-> **Zero telemetry, zero external network calls.** The entire unpacked content script weighs under **17 KB** with zero runtime dependencies.
+> **Zero telemetry, zero external network calls.** The entire unpacked content script weighs under **28 KB** with zero runtime dependencies.
 
 ---
 
@@ -49,9 +50,15 @@ Most tools that deal with ads use invasive tactics: injecting network filters, m
 
 ### Core Skip Engine
 - ⌨️ **Single Hotkey Skip** — Tap your configured key (default: `Tab`) to instantly trigger YouTube's Skip button without moving the mouse.
-- 🤖 **Optional Auto-Skip** — Opt-in background observer mode that automatically clicks the Skip button the moment the countdown ends — no keypress needed.
-- 🔁 **Consecutive Ad Handling** — Automatically handles back-to-back ads (Ad 1 of 2 → Ad 2 of 2). A single keypress skips Ad 1 and then auto-detects and skips Ad 2 within seconds. Works in both manual and auto-skip modes.
+- 🤖 **Optional Auto-Skip** — Opt-in two-tier `MutationObserver` + `requestAnimationFrame` observer that clicks the Skip button in <16ms the moment the countdown ends — no keypress needed.
+- 🔁 **Consecutive Ad Handling** — Automatically handles back-to-back ads (Ad 1 of 2 → Ad 2 of 2). A single keypress skips Ad 1 and handles Ad 2 cleanly without double-counting. Works in both manual and auto-skip modes.
 - 🔄 **Configurable Hotkey** — Change to any key or key combination (e.g., `Shift+S`, `X`, `Ctrl+.`) from the options page. Changes apply instantly across all YouTube tabs — no reload needed.
+
+### Ad Comfort & Audio Control (v1.0.3)
+- 🔇 **Auto-Mute During Ads** *(Default ON)* — Automatically silences `<video>` audio and syncs YouTube's speaker icon via the player's internal `mute()` / `unMute()` API while ads play, then restores your exact pre-ad mute state when the last ad finishes.
+- 🌑 **Opaque Ad Player Dimming** *(Opt-in)* — Applies a GPU-composited opaque blackout curtain (`rgba(0, 0, 0, 0.95)`) over the entire player container (video, advertiser banners, countdowns, and player controls) while keeping the **Skip** button bright and clickable above the curtain in Manual Mode.
+- 🔗 **Uninterrupted Multi-Ad Continuity** — Uses an Immediate-Enter / Debounced-Exit hold state machine so both audio muting and opaque dimming stay continuously active across transition gaps between consecutive ads (`Ad 1 of 2` → `Ad 2 of 2`), restoring only after the final ad ends (or in `0ms` if toggled off or on navigation).
+- ⚡ **Zero-Reflow Frame Coalescing** — `playerObserver` coalesces player class mutations to at most once per animation frame (`requestAnimationFrame`), ignores feed hover previews (`#inline-preview-player`), and performs zero layout reads during ad-state evaluation.
 
 ### Self-Healing Detection
 - 🧠 **4-Layer Adaptive Detection Engine** — Uses learned selectors, known CSS selectors, multilingual text matching, and weighted heuristic scoring. If YouTube obfuscates or renames class names, Ski Extension identifies the button by text content, element type, position, and DOM context, then **learns and caches** the new selector automatically.
@@ -190,13 +197,17 @@ Ski Extension works on Android through browsers that support extensions:
 - Click **Reset to default** to restore the `Tab` key.
 
 ### Auto-Skip Mode
-- Toggle **Auto-skip ads** in the options page to enable automatic skipping.
+- Toggle **Auto-skip ads** in the Popup or Options page to enable automatic skipping.
 - **On touch devices (phones/tablets)**, auto-skip is enabled by default on first run — detected via `navigator.maxTouchPoints`.
-- When enabled, Ski Extension watches for ads via a MutationObserver on the player's class attribute (efficient — no subtree watching).
-- When an ad is detected, it polls for the skip button every 300ms and clicks it the moment it becomes available.
-- **Consecutive ads** (Ad 1 of 2 → Ad 2 of 2) are handled automatically: after clicking Ad 1's skip button, polling continues with a brief cooldown, then catches and skips Ad 2.
-- Stops polling after 30 seconds for unskippable ads to avoid unnecessary CPU usage.
+- When enabled, Ski Extension uses a frame-debounced `MutationObserver` on the player's `class` attribute plus a scoped ad-module observer (`requestAnimationFrame` + 500ms safety fallback) to click the Skip button the instant it becomes clickable.
+- **Consecutive ads** (`Ad 1 of 2` → `Ad 2 of 2`) are handled automatically with button-identity cooldowns so Ad 2 is clicked immediately without double-counting.
+- Stops watching after 30 seconds for unskippable ads to avoid unnecessary CPU usage.
 - The hotkey and auto-skip work **simultaneously** — if a keyboard is connected to a tablet, both are active.
+
+### Auto-Mute & Opaque Ad Dimming
+- **Mute Ads** (on by default) silences ad audio in both Manual Mode and Auto-Skip Mode, syncs YouTube's speaker icon, and restores your exact pre-ad mute state only after the final consecutive ad ends. Toggle it anytime from the toolbar Popup or Options page.
+- **Dim video during ads** (opt-in in Options) covers the entire player container with a near-opaque dark curtain (`rgba(0, 0, 0, 0.95)`) while keeping the native **Skip** button visible and clickable above the curtain in Manual Mode.
+- Turning off **Enable Ski**, **Mute Ads**, or **Dim video during ads** mid-ad (or navigating to another video) restores audio and removes dimming immediately.
 
 ### Activity Log
 - Toggle **Track recent activity** in the options page.
@@ -212,28 +223,31 @@ Ski Extension works on Android through browsers that support extensions:
 ```
 ski/
 ├── entrypoints/
-│   ├── content.ts              # Content script entry point (DOM capture listener)
+│   ├── background.ts           # Service worker (onboarding, badge state sync)
+│   ├── content.ts              # Content script entry point (hotkey, observers, toast, navigation)
+│   ├── popup/                  # Quick-access toolbar popup (master, auto-skip, mute toggles & stats)
 │   └── options/                # Options interface (HTML + TypeScript + CSS)
 │       ├── index.html          # Stats dashboard, hotkey recorder, toggles
 │       ├── main.ts             # Settings persistence, stats rendering, activity log
-│       └── style.css           # Dark theme with stat cards, breakdown bars
+│       └── style.css           # Light/Dark/System themes, stat cards, breakdown bars
 ├── src/
 │   ├── content/
-│   │   ├── selectors.ts        # 15 CSS selectors, 30+ language strings, aria patterns
-│   │   ├── detector.ts         # 4-layer detection, 8-signal heuristic, 5-layer click engine
+│   │   ├── adEffects.ts        # Auto-Mute + opaque container dimming & consecutive-ad hold
+│   │   ├── selectors.ts        # 18 CSS selectors, 30+ language strings, aria patterns
+│   │   ├── detector.ts         # 4-layer detection, 8-signal heuristic, realistic click engine
 │   │   ├── hotkey.ts           # Keyboard event evaluator & typing guard
-│   │   ├── observer.ts         # SPA route listener & auto-skip mutation observer
+│   │   ├── observer.ts         # SPA route listener & rAF-coalesced two-tier observers
 │   │   └── toast.ts            # Non-intrusive shadow DOM confirmation toast
 │   └── shared/
 │       ├── settings.ts         # Settings schema, stats tracking, validators, formatters
 │       └── keycombo.ts         # Hotkey serializer, parser, & code mapper
 ├── public/
-│   ├── ski-main.js             # Main-world helper (YouTube API access, multilingual text match)
-│   └── icon/                   # Extension branding icons (16, 32, 48, 96, 128px)
+│   ├── ski-main.js             # Main-world helper (moviePlayer.skipAd() & mute/unMute() sync)
+│   └── icon/                   # Extension branding icons (16, 32, 48, 96, 128, 512px)
 ├── tests/
 │   ├── fixtures/
-│   │   └── player-states.ts    # 12 DOM fixtures including nuclear obfuscation tests
-│   └── unit/                   # 75 automated unit & fixture tests
+│   │   └── player-states.ts    # DOM fixtures including nuclear obfuscation tests
+│   └── unit/                   # 94 automated unit & fixture tests across 6 suites
 ├── wxt.config.ts               # WXT cross-browser framework configuration
 ├── vitest.config.ts            # Test runner configuration
 └── package.json
@@ -243,12 +257,13 @@ ski/
 
 | Module | Lines | Responsibility |
 | :--- | :---: | :--- |
-| `detector.ts` | ~690 | Core detection engine: `isAdShowing()`, `findSkipButton()`, `discoverSkipButton()`, `clickSkipButton()` with consecutive-ad grace period, selector learning, heuristic scoring |
-| `selectors.ts` | ~177 | All CSS selectors, 30+ language skip strings, aria-label patterns, ad container selectors |
-| `observer.ts` | ~200 | Auto-skip MutationObserver (class-attribute only), SPA navigation hooks, polling loop with consecutive-ad cooldown |
-| `settings.ts` | ~290 | Settings & stats types, `recordSkip()`, `loadStats()`, formatters, validators |
-| `content.ts` | ~160 | Wiring: loads settings, attaches keydown handler, manages auto-skip lifecycle, consecutive-ad watcher, video title capture |
-| `ski-main.js` | ~90 | Main-world helper: clicks buttons from YouTube's JS context, multilingual fallback, YouTube API, video seek |
+| `detector.ts` | ~755 | Core detection engine: zero-layout `isAdShowing()`, `findSkipButton()`, `discoverSkipButton()`, `clickSkipButton()`, selector learning, heuristic scoring |
+| `observer.ts` | ~420 | Frame-coalesced `playerObserver`, scoped `adModuleObserver`, SPA navigation hooks, consecutive-ad auto-skip state machine |
+| `settings.ts` | ~350 | Settings & stats types, `recordSkip()`, `loadStats()`, formatters, validators |
+| `content.ts` | ~310 | Wiring: loads settings, attaches keydown handler, manages observer config, steady toast lifecycle, video title capture |
+| `adEffects.ts` | ~275 | Auto-Mute + opaque `::after` blackout curtain CSS & Immediate-Enter / Debounced-Exit consecutive-ad hold |
+| `selectors.ts` | ~180 | All CSS selectors, 30+ language skip strings, aria-label patterns, ad container selectors |
+| `ski-main.js` | ~40 | Main-world helper: invokes `moviePlayer.skipAd()` and syncs `moviePlayer.mute()` / `unMute()` |
 
 ---
 
@@ -292,7 +307,7 @@ Ski Extension follows strict privacy-first guidelines:
 | :--- | :--- |
 | `pnpm dev` | Starts dev server with live hot-reloading in Chrome |
 | `pnpm dev:firefox` | Starts dev server targeting Firefox |
-| `pnpm test` | Runs complete Vitest test suite (75 unit & fixture tests) |
+| `pnpm test` | Runs complete Vitest test suite (94 unit & fixture tests) |
 | `pnpm test:watch` | Runs Vitest in interactive watch mode |
 | `pnpm test:coverage` | Runs tests with V8 code coverage report |
 | `pnpm compile` | Runs TypeScript type checker (`tsc --noEmit`) |
@@ -305,11 +320,13 @@ Ski Extension follows strict privacy-first guidelines:
 
 | Test File | Tests | Coverage |
 | :--- | :---: | :--- |
-| `detector.test.ts` | 34 | Detection layers, heuristic scoring, nuclear obfuscation, multilingual, role=button, click engine |
-| `settings.test.ts` | 17 | Validation, conflict detection, time formatting, daily/weekly counters |
+| `detector.test.ts` | 41 | Detection layers, zero-layout ad detection, heuristic scoring, nuclear obfuscation, multilingual, role=button, click engine |
+| `settings.test.ts` | 19 | Validation, mute/dim defaults, conflict detection, time formatting, daily/weekly counters |
 | `keycombo.test.ts` | 14 | Serialization, parsing, formatting, round-trips, modifier matching |
 | `hotkey.test.ts` | 10 | Key matching, typing guard, repeat suppression, modifier combos |
-| **Total** | **75** | |
+| `adEffects.test.ts` | 6 | Auto-mute, opaque container blackout CSS, Skip elevation, consecutive-ad hold, immediate cleanup |
+| `observer.test.ts` | 4 | Frame-coalesced class mutation observer, manual-mode isolation, multi-ad continuity |
+| **Total** | **94** | |
 
 ---
 

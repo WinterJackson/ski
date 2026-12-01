@@ -39,7 +39,7 @@
       <p class="power-hint" id="power-hint">Press <kbd id="hotkey-display">Tab</kbd> during an ad to skip it</p>
     </div>
 
-    <!-- Secondary Settings: Auto-Skip -->
+    <!-- Secondary Settings: Auto-Skip & Mute Ads -->
     <div class="sub-section" id="sub-section">
       <div class="toggle-row">
         <div class="toggle-info">
@@ -48,6 +48,16 @@
         </div>
         <label class="switch" for="auto-skip-toggle" aria-label="Toggle Auto-Skip">
           <input type="checkbox" id="auto-skip-toggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="toggle-row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);">
+        <div class="toggle-info">
+          <span class="toggle-label">Mute Ads</span>
+          <span class="toggle-sublabel">Silence ad audio until skip</span>
+        </div>
+        <label class="switch" for="mute-ads-toggle" aria-label="Toggle Mute Ads">
+          <input type="checkbox" id="mute-ads-toggle" />
           <span class="slider"></span>
         </label>
       </div>
@@ -72,7 +82,7 @@
     </div>
 
     <footer>
-      <span class="version">v<span id="version">1.0.2</span></span>
+      <span class="version">v<span id="version">1.0.3</span></span>
       <div class="footer-links">
         <a href="https://paystack.shop/pay/ski-extension" target="_blank" rel="noopener" class="donate-link" title="Support Ski Extension">☕ Support</a>
         <span class="footer-dot">·</span>
