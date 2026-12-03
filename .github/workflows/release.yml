@@ -45,14 +45,29 @@ jobs:
       - name: Type check
         run: pnpm compile
 
-      - name: Run tests
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run unit tests
         run: pnpm test
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
+
+      - name: Run browser compositing E2E tests
+        run: pnpm test:e2e
 
       - name: Build & Zip Chrome (MV3)
         run: pnpm zip
 
       - name: Build & Zip Firefox (MV2) & Sources
         run: pnpm zip:firefox
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd .output
+          sha256sum *-chrome.zip *-firefox.zip *-sources.zip > SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -63,4 +78,4 @@ jobs:
             .output/*-chrome.zip
             .output/*-firefox.zip
             .output/*-sources.zip
-
+            .output/SHA256SUMS.txt

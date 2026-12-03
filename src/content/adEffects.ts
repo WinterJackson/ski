@@ -14,6 +14,16 @@ export const DIM_STYLE_ID = 'ski-ad-dim-style';
 export const DIM_OPACITY_VAR = '--ski-dim-opacity';
 export const MANUAL_DIM_ATTR = 'data-ski-manual';
 export const CURTAIN_ATTR = 'data-ski-curtain';
+export const CURTAIN_BRAND_ATTR = 'data-ski-curtain-brand';
+export const CURTAIN_AVATAR_ATTR = 'data-ski-curtain-avatar';
+export const CURTAIN_MONOGRAM_ATTR = 'data-ski-curtain-monogram';
+export const CURTAIN_IMG_ATTR = 'data-ski-curtain-img';
+export const CURTAIN_META_ATTR = 'data-ski-curtain-meta';
+export const CURTAIN_TITLE_ATTR = 'data-ski-curtain-title';
+export const CURTAIN_CHANNEL_ATTR = 'data-ski-curtain-channel';
+export const CURTAIN_FOOTER_ATTR = 'data-ski-curtain-footer';
+export const CURTAIN_LOGO_ATTR = 'data-ski-curtain-logo';
+export const CURTAIN_NEXT_TITLE_ATTR = 'data-ski-curtain-next-title';
 export const SKIP_VISIBLE_ATTR = 'data-ski-skip-visible';
 export const SKIP_BRANCH_ATTR = 'data-ski-skip-branch';
 export const SKIP_STATIC_ATTR = 'data-ski-skip-static';
@@ -68,17 +78,76 @@ const AD_WRAPPER_SELECTORS =
 
 function buildDimStylesheet(): string {
   const manualPlayer = `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim[${MANUAL_DIM_ATTR}="true"]`;
+  const sharedCurtainBase =
+    'display:block!important;position:absolute!important;inset:0!important;' +
+    'width:100%!important;height:100%!important;' +
+    `background:rgba(0,0,0,var(${DIM_OPACITY_VAR},1))!important;` +
+    'opacity:1!important;visibility:visible!important;pointer-events:none!important;';
+
   return (
     /* Ensure mobile & TV wrapper custom elements establish a positioning context and solid black backing */
     ':is(ytm-player, ytlr-player, .player-container).ski-ad-dim{position:relative!important;}' +
     `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim{background:#000!important;background-color:#000!important;}` +
-    /* Solid blackout curtain covering the entire player div via both ::after and physical curtain node */
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim::after,${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"]{` +
-    'content:""!important;display:block!important;position:absolute!important;inset:0!important;' +
-    'width:100%!important;height:100%!important;' +
-    `background:rgba(0,0,0,var(${DIM_OPACITY_VAR},1))!important;` +
-    'z-index:2147483645!important;opacity:1!important;visibility:visible!important;' +
-    'pointer-events:none!important;}' +
+    /* Pseudo-element fallback sits strictly behind the physical curtain (2147483644 < 2147483645) so curtain children remain visible */
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim::after{content:""!important;${sharedCurtainBase}z-index:2147483644!important;}` +
+    /* Physical curtain establishes a self-contained container-query frame for responsive badge sizing without touching #movie_player */
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"]{${sharedCurtainBase}z-index:2147483645!important;container-type:size!important;}` +
+    /* Top-left corner: circular channel profile image + video name & channel name */
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] > [${CURTAIN_BRAND_ATTR}="true"]{` +
+    'position:absolute!important;top:clamp(10px,3cqmin,24px)!important;left:clamp(10px,3cqmin,24px)!important;' +
+    'max-width:min(640px,calc(100% - clamp(20px,6cqmin,48px)))!important;overflow:hidden!important;' +
+    'display:flex!important;align-items:center!important;gap:clamp(8px,2cqmin,14px)!important;' +
+    'opacity:1!important;pointer-events:none!important;user-select:none!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_AVATAR_ATTR}="true"]{` +
+    'position:relative!important;flex-shrink:0!important;' +
+    'width:clamp(28px,7cqmin,56px)!important;height:clamp(28px,7cqmin,56px)!important;' +
+    'aspect-ratio:1/1!important;border-radius:50%!important;overflow:hidden!important;' +
+    'background:#1c222d!important;border:2px solid rgba(255,255,255,0.22)!important;' +
+    'box-shadow:0 2px 12px rgba(0,0,0,0.75)!important;box-sizing:border-box!important;display:flex!important;' +
+    'align-items:center!important;justify-content:center!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_MONOGRAM_ATTR}="true"]{` +
+    'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
+    'font-size:clamp(12px,3cqmin,22px)!important;font-weight:700!important;' +
+    'color:rgba(255,255,255,0.88)!important;line-height:1!important;text-transform:uppercase!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_AVATAR_ATTR}="true"] [${CURTAIN_IMG_ATTR}="true"]{` +
+    'position:absolute!important;inset:0!important;width:100%!important;height:100%!important;' +
+    'object-fit:cover!important;border-radius:50%!important;z-index:2!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_META_ATTR}="true"]{` +
+    'min-width:0!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:2px!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_TITLE_ATTR}="true"]{` +
+    'display:block!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
+    'font-size:clamp(11px,2.3cqmin,16px)!important;font-weight:600!important;line-height:1.25!important;' +
+    'color:rgba(255,255,255,0.92)!important;white-space:nowrap!important;overflow:hidden!important;' +
+    'text-overflow:ellipsis!important;text-shadow:0 1px 4px rgba(0,0,0,0.9)!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_CHANNEL_ATTR}="true"]{` +
+    'display:block!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
+    'font-size:clamp(10px,1.9cqmin,13px)!important;font-weight:500!important;line-height:1.2!important;' +
+    'color:rgba(255,255,255,0.68)!important;white-space:nowrap!important;overflow:hidden!important;' +
+    'text-overflow:ellipsis!important;text-shadow:0 1px 4px rgba(0,0,0,0.9)!important;}' +
+    /* Bottom-left corner: circular Ski logo + next video in playlist (reserves bottom-right clearance for Skip button) */
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] > [${CURTAIN_FOOTER_ATTR}="true"]{` +
+    'position:absolute!important;bottom:clamp(10px,3cqmin,24px)!important;left:clamp(10px,3cqmin,24px)!important;' +
+    'max-width:min(520px,calc(100% - clamp(10px,3cqmin,24px) - clamp(112px,28cqw,200px)))!important;overflow:hidden!important;' +
+    'display:flex!important;align-items:center!important;gap:clamp(8px,1.8cqmin,12px)!important;' +
+    'opacity:1!important;pointer-events:none!important;user-select:none!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_LOGO_ATTR}="true"]{` +
+    'position:relative!important;flex-shrink:0!important;' +
+    'width:clamp(24px,5.2cqmin,42px)!important;height:clamp(24px,5.2cqmin,42px)!important;' +
+    'aspect-ratio:1/1!important;border-radius:50%!important;overflow:hidden!important;' +
+    'background:#0e1420!important;border:1.5px solid rgba(62,166,255,0.45)!important;' +
+    'box-shadow:0 2px 10px rgba(0,0,0,0.75)!important;box-sizing:border-box!important;display:block!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_LOGO_ATTR}="true"] svg{` +
+    'display:block!important;width:100%!important;height:100%!important;border-radius:50%!important;}' +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_NEXT_TITLE_ATTR}="true"]{` +
+    'display:block!important;min-width:0!important;' +
+    'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
+    'font-size:clamp(11px,2cqmin,14px)!important;font-weight:500!important;line-height:1.25!important;' +
+    'color:rgba(255,255,255,0.86)!important;white-space:nowrap!important;overflow:hidden!important;' +
+    'text-overflow:ellipsis!important;text-shadow:0 1px 4px rgba(0,0,0,0.9)!important;}' +
+    `@container (max-height:155px){${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_CHANNEL_ATTR}="true"]{display:none!important;}}` +
+    /* Keep hidden brand/meta/fallback nodes strictly hidden regardless of flex/block display rules above */
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] > [${CURTAIN_BRAND_ATTR}="true"][hidden],` +
+    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [hidden]{display:none!important;}` +
     /* Keep full-player YouTube ad & interstitial wrapper layers transparent so no white/card backdrop can leak above curtain */
     `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim :is(${AD_WRAPPER_SELECTORS}){` +
     'background:transparent!important;background-color:transparent!important;box-shadow:none!important;z-index:auto!important;isolation:auto!important;}' +
@@ -135,25 +204,331 @@ function findPlayerVideo(player: Element | null): HTMLVideoElement | null {
   );
 }
 
-function ensureCurtainElement(player: Element): void {
-  const existing = player.querySelector<HTMLElement>(`:scope > [${CURTAIN_ATTR}="true"]`);
-  if (existing) {
-    if (existing !== player.lastElementChild) {
-      player.appendChild(existing);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createSvgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string>,
+): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, v);
+  }
+  return el;
+}
+
+/**
+ * Build the crisp inline vector Ski Logo fallback (exact colors & mark from public/icon.svg)
+ * using createElementNS so YouTube's Trusted Types CSP never rejects DOM creation.
+ */
+function createSkiFallbackLogoSvg(): SVGSVGElement {
+  const svg = createSvgEl('svg', {
+    viewBox: '0 0 512 512',
+    'aria-hidden': 'true',
+  });
+
+  const defs = createSvgEl('defs', {});
+  const bgGrad = createSvgEl('linearGradient', {
+    id: 'ski-curtain-logo-bg',
+    x1: '0%',
+    y1: '0%',
+    x2: '0%',
+    y2: '100%',
+  });
+  bgGrad.appendChild(createSvgEl('stop', { offset: '0%', 'stop-color': '#18202c' }));
+  bgGrad.appendChild(createSvgEl('stop', { offset: '100%', 'stop-color': '#0a0e16' }));
+
+  const symGrad = createSvgEl('linearGradient', {
+    id: 'ski-curtain-logo-sym',
+    x1: '0%',
+    y1: '0%',
+    x2: '0%',
+    y2: '100%',
+  });
+  symGrad.appendChild(createSvgEl('stop', { offset: '0%', 'stop-color': '#00f0ff' }));
+  symGrad.appendChild(createSvgEl('stop', { offset: '100%', 'stop-color': '#0072ff' }));
+
+  defs.appendChild(bgGrad);
+  defs.appendChild(symGrad);
+  svg.appendChild(defs);
+
+  svg.appendChild(
+    createSvgEl('rect', {
+      x: '0',
+      y: '0',
+      width: '512',
+      height: '512',
+      fill: 'url(#ski-curtain-logo-bg)',
+    }),
+  );
+
+  svg.appendChild(
+    createSvgEl('path', {
+      d: 'M 136 148 L 246 256 L 136 364 Z',
+      fill: 'url(#ski-curtain-logo-sym)',
+      stroke: 'url(#ski-curtain-logo-sym)',
+      'stroke-width': '6',
+      'stroke-linejoin': 'round',
+    }),
+  );
+  svg.appendChild(
+    createSvgEl('path', {
+      d: 'M 238 148 L 348 256 L 238 364 Z',
+      fill: 'url(#ski-curtain-logo-sym)',
+      stroke: 'url(#ski-curtain-logo-sym)',
+      'stroke-width': '6',
+      'stroke-linejoin': 'round',
+    }),
+  );
+  svg.appendChild(
+    createSvgEl('rect', {
+      x: '352',
+      y: '148',
+      width: '36',
+      height: '216',
+      rx: '10',
+      ry: '10',
+      fill: 'url(#ski-curtain-logo-sym)',
+    }),
+  );
+
+  return svg;
+}
+
+function syncTopBrandMeta(
+  source: 'channel' | 'monogram',
+  brand: HTMLElement,
+  badge: HTMLElement,
+  monogramEl: HTMLElement | null,
+  titleEl: HTMLElement | null,
+  channelEl: HTMLElement | null,
+): void {
+  badge.setAttribute('data-ski-avatar-source', source);
+
+  const videoTitle = badge.dataset.videoTitle ?? '';
+  const channelName = badge.dataset.channelName ?? '';
+  const hasChannelImage = source === 'channel';
+  const hasAnyTopInfo = hasChannelImage || Boolean(videoTitle) || Boolean(channelName);
+
+  brand.hidden = !hasAnyTopInfo;
+  brand.style.display = hasAnyTopInfo ? 'flex' : 'none';
+
+  if (monogramEl) {
+    const initialSource = channelName.replace(/^@/, '') || videoTitle;
+    const initial = initialSource.trim().charAt(0).toUpperCase() || '▶';
+    monogramEl.textContent = initial;
+    monogramEl.hidden = hasChannelImage;
+    monogramEl.style.display = hasChannelImage ? 'none' : 'block';
+  }
+
+  if (titleEl) {
+    if (videoTitle) {
+      titleEl.textContent = videoTitle;
+      titleEl.hidden = false;
+      titleEl.style.display = 'block';
+    } else {
+      titleEl.textContent = '';
+      titleEl.hidden = true;
+      titleEl.style.display = 'none';
     }
+  }
+
+  if (channelEl) {
+    if (channelName) {
+      channelEl.textContent = channelName;
+      channelEl.hidden = false;
+      channelEl.style.display = 'block';
+    } else {
+      channelEl.textContent = '';
+      channelEl.hidden = true;
+      channelEl.style.display = 'none';
+    }
+  }
+}
+
+function ensureCurtainTopBrand(curtain: HTMLElement, options: AdEffectsOptions): void {
+  const nextUrl = typeof options.channelAvatarUrl === 'string' ? options.channelAvatarUrl.trim() : '';
+  const nextName = typeof options.channelName === 'string' ? options.channelName.trim() : '';
+  const nextTitle = typeof options.videoTitle === 'string' ? options.videoTitle.trim() : '';
+
+  let brand = curtain.querySelector<HTMLElement>(`:scope > [${CURTAIN_BRAND_ATTR}="true"]`);
+  let badge = brand?.querySelector<HTMLElement>(`[${CURTAIN_AVATAR_ATTR}="true"]`) ?? null;
+
+  if (
+    brand &&
+    badge &&
+    (badge.dataset.avatarUrl ?? '') === nextUrl &&
+    (badge.dataset.channelName ?? '') === nextName &&
+    (badge.dataset.videoTitle ?? '') === nextTitle
+  ) {
     return;
   }
-  const curtain = document.createElement('div');
-  curtain.setAttribute(CURTAIN_ATTR, 'true');
-  curtain.setAttribute('aria-hidden', 'true');
-  player.appendChild(curtain);
+
+  let img: HTMLImageElement | null;
+  let monogramEl: HTMLElement | null;
+  let titleEl: HTMLElement | null;
+  let channelEl: HTMLElement | null;
+
+  if (!brand || !badge) {
+    brand = document.createElement('div');
+    brand.setAttribute(CURTAIN_BRAND_ATTR, 'true');
+    brand.setAttribute('aria-hidden', 'true');
+
+    badge = document.createElement('div');
+    badge.setAttribute(CURTAIN_AVATAR_ATTR, 'true');
+
+    monogramEl = document.createElement('span');
+    monogramEl.setAttribute(CURTAIN_MONOGRAM_ATTR, 'true');
+
+    img = document.createElement('img');
+    img.setAttribute(CURTAIN_IMG_ATTR, 'true');
+    img.alt = '';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.hidden = true;
+    img.style.display = 'none';
+
+    const meta = document.createElement('div');
+    meta.setAttribute(CURTAIN_META_ATTR, 'true');
+    titleEl = document.createElement('span');
+    titleEl.setAttribute(CURTAIN_TITLE_ATTR, 'true');
+    channelEl = document.createElement('span');
+    channelEl.setAttribute(CURTAIN_CHANNEL_ATTR, 'true');
+    meta.appendChild(titleEl);
+    meta.appendChild(channelEl);
+
+    const activeBrand = brand;
+    const activeBadge = badge;
+    const activeMonogram = monogramEl;
+    const activeTitle = titleEl;
+    const activeChannel = channelEl;
+    img.addEventListener('load', () => {
+      if (img && img.dataset.activeUrl && img.src === img.dataset.activeUrl && img.naturalWidth > 0) {
+        img.hidden = false;
+        img.style.display = 'block';
+        syncTopBrandMeta('channel', activeBrand, activeBadge, activeMonogram, activeTitle, activeChannel);
+      }
+    });
+    img.addEventListener('error', () => {
+      if (img) {
+        img.hidden = true;
+        img.style.display = 'none';
+      }
+      syncTopBrandMeta('monogram', activeBrand, activeBadge, activeMonogram, activeTitle, activeChannel);
+    });
+
+    badge.appendChild(monogramEl);
+    badge.appendChild(img);
+    brand.appendChild(badge);
+    brand.appendChild(meta);
+    curtain.appendChild(brand);
+  } else {
+    img = badge.querySelector<HTMLImageElement>(`[${CURTAIN_IMG_ATTR}="true"]`);
+    monogramEl = badge.querySelector<HTMLElement>(`[${CURTAIN_MONOGRAM_ATTR}="true"]`);
+    titleEl = brand.querySelector<HTMLElement>(`[${CURTAIN_TITLE_ATTR}="true"]`);
+    channelEl = brand.querySelector<HTMLElement>(`[${CURTAIN_CHANNEL_ATTR}="true"]`);
+  }
+
+  badge.dataset.avatarUrl = nextUrl;
+  badge.dataset.channelName = nextName;
+  badge.dataset.videoTitle = nextTitle;
+  if (nextName) {
+    badge.title = nextName;
+  } else {
+    badge.removeAttribute('title');
+  }
+
+  if (!img) return;
+
+  if (!nextUrl) {
+    img.dataset.activeUrl = '';
+    img.removeAttribute('src');
+    img.hidden = true;
+    img.style.display = 'none';
+    syncTopBrandMeta('monogram', brand, badge, monogramEl, titleEl, channelEl);
+    return;
+  }
+
+  const prevUrl = img.dataset.activeUrl ?? '';
+  img.dataset.activeUrl = nextUrl;
+  if (prevUrl !== nextUrl || img.getAttribute('src') !== nextUrl) {
+    img.hidden = true;
+    img.style.display = 'none';
+    syncTopBrandMeta('monogram', brand, badge, monogramEl, titleEl, channelEl);
+    img.src = nextUrl;
+  }
+
+  if (img.complete && img.naturalWidth > 0) {
+    img.hidden = false;
+    img.style.display = 'block';
+    syncTopBrandMeta('channel', brand, badge, monogramEl, titleEl, channelEl);
+  }
+}
+
+function ensureCurtainBottomFooter(curtain: HTMLElement, options: AdEffectsOptions): void {
+  const nextPlaylistTitle =
+    typeof options.nextPlaylistTitle === 'string' ? options.nextPlaylistTitle.trim() : '';
+
+  let footer = curtain.querySelector<HTMLElement>(`:scope > [${CURTAIN_FOOTER_ATTR}="true"]`);
+  if (footer && (footer.dataset.nextPlaylistTitle ?? '') === nextPlaylistTitle) {
+    return;
+  }
+
+  let nextTitleEl: HTMLElement | null;
+  if (!footer) {
+    footer = document.createElement('div');
+    footer.setAttribute(CURTAIN_FOOTER_ATTR, 'true');
+    footer.setAttribute('aria-hidden', 'true');
+
+    const logo = document.createElement('div');
+    logo.setAttribute(CURTAIN_LOGO_ATTR, 'true');
+    logo.appendChild(createSkiFallbackLogoSvg());
+
+    nextTitleEl = document.createElement('span');
+    nextTitleEl.setAttribute(CURTAIN_NEXT_TITLE_ATTR, 'true');
+
+    footer.appendChild(logo);
+    footer.appendChild(nextTitleEl);
+    curtain.appendChild(footer);
+  } else {
+    nextTitleEl = footer.querySelector<HTMLElement>(`[${CURTAIN_NEXT_TITLE_ATTR}="true"]`);
+  }
+
+  footer.dataset.nextPlaylistTitle = nextPlaylistTitle;
+  if (!nextTitleEl) return;
+
+  if (nextPlaylistTitle) {
+    nextTitleEl.textContent = nextPlaylistTitle;
+    nextTitleEl.hidden = false;
+    nextTitleEl.style.display = 'block';
+  } else {
+    nextTitleEl.textContent = '';
+    nextTitleEl.hidden = true;
+    nextTitleEl.style.display = 'none';
+  }
+}
+
+function ensureCurtainElement(player: Element, options: AdEffectsOptions): void {
+  let curtain = player.querySelector<HTMLElement>(`:scope > [${CURTAIN_ATTR}="true"]`);
+  if (curtain) {
+    if (curtain !== player.lastElementChild) {
+      player.appendChild(curtain);
+    }
+  } else {
+    curtain = document.createElement('div');
+    curtain.setAttribute(CURTAIN_ATTR, 'true');
+    curtain.setAttribute('aria-hidden', 'true');
+    player.appendChild(curtain);
+  }
+  ensureCurtainTopBrand(curtain, options);
+  ensureCurtainBottomFooter(curtain, options);
 }
 
 function removeCurtainElement(player: Element): void {
   player.querySelectorAll(`[${CURTAIN_ATTR}]`).forEach(el => el.remove());
 }
 
-function applyDimClass(player: Element, revealSkipButton: boolean): void {
+function applyDimClass(player: Element, revealSkipButton: boolean, options: AdEffectsOptions): void {
   if (!player.classList.contains(DIM_CLASS)) {
     player.classList.add(DIM_CLASS);
   }
@@ -164,7 +539,7 @@ function applyDimClass(player: Element, revealSkipButton: boolean): void {
   } else if (player.hasAttribute(MANUAL_DIM_ATTR)) {
     player.removeAttribute(MANUAL_DIM_ATTR);
   }
-  ensureCurtainElement(player);
+  ensureCurtainElement(player, options);
 }
 
 function removeDimClass(player?: Element | null): void {
@@ -331,6 +706,14 @@ export interface AdEffectsOptions {
   dimOpacity?: number;
   /** Keep Skip button elevated above the curtain (Manual Mode). Defaults to true when omitted. */
   revealSkipButton?: boolean;
+  /** Active video creator avatar URL displayed in the top-left of the blackout curtain */
+  channelAvatarUrl?: string | null;
+  /** Active video creator display name */
+  channelName?: string | null;
+  /** Active video title displayed beside the circular avatar */
+  videoTitle?: string | null;
+  /** Title of the next video in playlist displayed beside bottom-left Ski logo */
+  nextPlaylistTitle?: string | null;
 }
 
 /**
@@ -371,7 +754,7 @@ export function syncAdEffects(
       const revealSkip = options.revealSkipButton !== false;
       ensureDimStyle();
       syncDimOpacityVar(options.dimOpacity);
-      applyDimClass(player, revealSkip);
+      applyDimClass(player, revealSkip, options);
       if (revealSkip) {
         syncSkipButtonVisibility(player);
       } else {
@@ -399,7 +782,7 @@ export function syncAdEffects(
   if (options.dimAds) {
     ensureDimStyle();
     syncDimOpacityVar(options.dimOpacity);
-    applyDimClass(player, options.revealSkipButton !== false);
+    applyDimClass(player, options.revealSkipButton !== false, options);
   }
 
   if (restoreTimer === null) {

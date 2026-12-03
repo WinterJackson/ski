@@ -1,13 +1,23 @@
 /**
  * Unit tests for settings module.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
   validateSettings,
   hasYouTubeConflict,
   formatTimeSaved,
   getSkipsToday,
   getSkipsThisWeek,
+  normalizeChannelKey,
+  isChannelAllowlisted,
+  serializeSettingsExport,
+  parseImportedSettings,
+  isSyncEnabled,
+  setSyncEnabled,
+  loadSettings,
+  saveSettings,
+  SYNC_PREF_KEY,
+  LOCAL_SETTINGS_KEY,
   DEFAULT_SETTINGS,
   DEFAULT_STATS,
   type SkiSettings,
@@ -167,6 +177,130 @@ describe('getSkipsThisWeek', () => {
 
   it('returns 0 for empty dailySkips', () => {
     expect(getSkipsThisWeek({ ...DEFAULT_STATS })).toBe(0);
+  });
+});
+
+describe('creator allowlist, backup export/import, and per-device sync toggle', () => {
+  const originalBrowser = (globalThis as Record<string, unknown>).browser;
+
+  afterEach(() => {
+    (globalThis as Record<string, unknown>).browser = originalBrowser;
+  });
+
+  function installStorageMock(
+    syncSeed: Record<string, unknown> = {},
+    localSeed: Record<string, unknown> = {},
+  ) {
+    const syncStore: Record<string, unknown> = { ...syncSeed };
+    const localStore: Record<string, unknown> = { ...localSeed };
+    const listeners = new Set<(changes: Record<string, { newValue?: unknown }>, area: string) => void>();
+
+    (globalThis as Record<string, unknown>).browser = {
+      storage: {
+        sync: {
+          get: async (defaults: Record<string, unknown>) => ({ ...defaults, ...syncStore }),
+          set: async (patch: Record<string, unknown>) => {
+            Object.assign(syncStore, patch);
+          },
+        },
+        local: {
+          get: async (defaults: string | Record<string, unknown>) => {
+            if (typeof defaults === 'string') {
+              return defaults in localStore ? { [defaults]: localStore[defaults] } : {};
+            }
+            return { ...defaults, ...localStore };
+          },
+          set: async (patch: Record<string, unknown>) => {
+            Object.assign(localStore, patch);
+          },
+        },
+        onChanged: {
+          addListener: (fn: (changes: Record<string, { newValue?: unknown }>, area: string) => void) =>
+            listeners.add(fn),
+          removeListener: (fn: (changes: Record<string, { newValue?: unknown }>, area: string) => void) =>
+            listeners.delete(fn),
+        },
+      },
+    };
+
+    return { syncStore, localStore };
+  }
+
+  it('normalizes handles, URLs, and channel IDs and matches allowlisted creators', () => {
+    expect(normalizeChannelKey('https://www.youtube.com/@Veritasium/videos')).toBe('@veritasium');
+    expect(normalizeChannelKey('/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw')).toBe(
+      'channel/uc_x5xg1ov2p6uzz5fsm9ttw',
+    );
+    expect(normalizeChannelKey('  @MKBHD  ')).toBe('@mkbhd');
+
+    const validated = validateSettings({
+      allowlistedChannels: ['https://www.youtube.com/@MKBHD', '@mkbhd', '', '@veritasium'],
+      autoDismissPausePrompt: true,
+    });
+    expect(validated.allowlistedChannels).toEqual(['@mkbhd', '@veritasium']);
+    expect(validated.autoDismissPausePrompt).toBe(true);
+    expect(isChannelAllowlisted('https://m.youtube.com/@MKBHD', validated.allowlistedChannels)).toBe(true);
+    expect(isChannelAllowlisted('@other', validated.allowlistedChannels)).toBe(false);
+  });
+
+  it('serializes and validates JSON settings export & import safely', () => {
+    const original: SkiSettings = {
+      ...DEFAULT_SETTINGS,
+      keyCode: 'KeyX',
+      autoSkip: true,
+      dimAds: true,
+      dimOpacity: 70,
+      allowlistedChannels: ['@3blue1brown', '@veritasium'],
+      autoDismissPausePrompt: true,
+    };
+
+    const json = serializeSettingsExport(original);
+    const parsed = parseImportedSettings(json);
+
+    expect(parsed.keyCode).toBe('KeyX');
+    expect(parsed.autoSkip).toBe(true);
+    expect(parsed.dimAds).toBe(true);
+    expect(parsed.dimOpacity).toBe(70);
+    expect(parsed.allowlistedChannels).toEqual(['@3blue1brown', '@veritasium']);
+    expect(parsed.autoDismissPausePrompt).toBe(true);
+
+    expect(() => parseImportedSettings('not json')).toThrow(/Invalid JSON/i);
+    expect(() => parseImportedSettings('{}')).toThrow(/no recognized/i);
+    expect(() => parseImportedSettings(JSON.stringify({ enabled: 'yes' }))).toThrow(/expected boolean/i);
+    expect(() => parseImportedSettings(JSON.stringify({ schema: 'other-v9', settings: original }))).toThrow(
+      /Unsupported backup schema/i,
+    );
+  });
+
+  it('decouples device settings into storage.local when cross-device Sync is disabled', async () => {
+    const { syncStore, localStore } = installStorageMock({
+      ...DEFAULT_SETTINGS,
+      autoSkip: false,
+      keyCode: 'Tab',
+    });
+
+    expect(await isSyncEnabled()).toBe(true);
+    expect((await loadSettings()).autoSkip).toBe(false);
+
+    // Disable cross-device sync -> snapshots into LOCAL_SETTINGS_KEY
+    await setSyncEnabled(false);
+    expect(await isSyncEnabled()).toBe(false);
+    expect(localStore[SYNC_PREF_KEY]).toBe(false);
+    expect(localStore[LOCAL_SETTINGS_KEY]).toBeTruthy();
+
+    // Edits in device-local mode must NOT mutate syncStore
+    await saveSettings({ autoSkip: true, dimAds: true, keyCode: 'KeyS' });
+    expect(syncStore.autoSkip).toBe(false);
+    expect(syncStore.keyCode).toBe('Tab');
+
+    const localLoaded = await loadSettings();
+    expect(localLoaded.autoSkip).toBe(true);
+    expect(localLoaded.dimAds).toBe(true);
+    expect(localLoaded.keyCode).toBe('KeyS');
+
+    // Re-enabling sync returns to syncStore settings
+    await setSyncEnabled(true);
+    expect((await loadSettings()).keyCode).toBe('Tab');
   });
 });
 

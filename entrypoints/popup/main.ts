@@ -9,6 +9,10 @@ import {
   loadStats,
   formatTimeSaved,
   getSkipsToday,
+  subscribeSettingsChanges,
+  isChannelAllowlisted,
+  sanitizeAllowlistedChannels,
+  normalizeChannelKey,
   DEFAULT_SETTINGS,
   type SkiSettings,
 } from '../../src/shared/settings';
@@ -17,6 +21,11 @@ import {
   ensureDeviceAutoSkipDefault,
   markDeviceAutoSkipConfigured,
 } from '../../src/shared/device';
+
+interface ActiveTabChannel {
+  key: string;
+  name: string;
+}
 
 // ── DOM references ───────────────────────────────────────────────────
 
@@ -31,6 +40,10 @@ const autoSkipToggle = document.getElementById('auto-skip-toggle') as HTMLInputE
 const muteAdsToggle = document.getElementById('mute-ads-toggle') as HTMLInputElement;
 const dimAdsToggle = document.getElementById('dim-ads-toggle') as HTMLInputElement;
 
+const channelCard = document.getElementById('channel-card') as HTMLElement;
+const channelNameLabel = document.getElementById('channel-name-label') as HTMLElement;
+const channelAllowlistToggle = document.getElementById('channel-allowlist-toggle') as HTMLInputElement;
+
 const statsRow = document.getElementById('stats-row') as HTMLElement;
 const skipCountEl = document.getElementById('skip-count') as HTMLElement;
 const timeSavedEl = document.getElementById('time-saved') as HTMLElement;
@@ -41,6 +54,7 @@ const openOptionsBtn = document.getElementById('open-options') as HTMLElement;
 const fullSettingsLink = document.getElementById('full-settings') as HTMLElement;
 
 let cachedSettings: SkiSettings = { ...DEFAULT_SETTINGS };
+let activeTabChannel: ActiveTabChannel | null = null;
 
 // ── Immediate Theme Initialization ────────────────────────────────────
 (function initTheme(): void {
@@ -51,21 +65,62 @@ let cachedSettings: SkiSettings = { ...DEFAULT_SETTINGS };
 
 // ── Initialize ───────────────────────────────────────────────────────
 
+async function detectActiveTabChannel(): Promise<ActiveTabChannel | null> {
+  try {
+    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs[0];
+    if (!tab?.id || !tab.url || !/youtube(?:-nocookie)?\.com/i.test(tab.url)) {
+      return null;
+    }
+    const response = (await browser.tabs.sendMessage(tab.id, { type: 'SKI_GET_CHANNEL' })) as
+      | { channel?: ActiveTabChannel | null }
+      | undefined;
+    if (response?.channel?.key) {
+      return response.channel;
+    }
+  } catch {
+    // Non-YouTube tab, pre-hydration, or iframe/restricted URL
+  }
+  return null;
+}
+
+function renderChannelCard(settings: SkiSettings): void {
+  if (!activeTabChannel) {
+    channelCard.hidden = true;
+    return;
+  }
+  channelCard.hidden = false;
+  channelNameLabel.textContent = activeTabChannel.name;
+  channelNameLabel.title = activeTabChannel.key;
+  channelAllowlistToggle.checked = isChannelAllowlisted(
+    activeTabChannel.key,
+    settings.allowlistedChannels,
+  );
+  channelAllowlistToggle.disabled = !settings.enabled;
+  channelCard.classList.toggle('is-supported', channelAllowlistToggle.checked);
+}
+
 async function init(): Promise<void> {
   // Version
   const manifest = browser.runtime.getManifest();
   versionEl.textContent = manifest.version ?? '1.0.0';
 
-  // Load settings + stats in parallel, and apply phone/tablet/TV Auto-Skip default if first run
-  const [loadedSettings, stats] = await Promise.all([loadSettings(), loadStats()]);
+  // Load settings, stats, and active tab creator in parallel
+  const [loadedSettings, stats, detectedChannel] = await Promise.all([
+    loadSettings(),
+    loadStats(),
+    detectActiveTabChannel(),
+  ]);
   const settings = await ensureDeviceAutoSkipDefault(loadedSettings);
   cachedSettings = settings;
+  activeTabChannel = detectedChannel;
 
   // Render initial UI state
   masterToggle.checked = settings.enabled;
   autoSkipToggle.checked = settings.autoSkip;
   muteAdsToggle.checked = settings.muteAds;
   dimAdsToggle.checked = settings.dimAds;
+  renderChannelCard(settings);
   renderPowerState(settings);
 
   // Stats
@@ -93,32 +148,42 @@ function renderPowerState(settings: SkiSettings): void {
   });
 
   if (isEnabled) {
-    powerCard.classList.add('is-active');
+    const channelAllowed = Boolean(
+      activeTabChannel && isChannelAllowlisted(activeTabChannel.key, settings.allowlistedChannels),
+    );
+    powerCard.classList.toggle('is-active', !channelAllowed);
+    powerCard.classList.toggle('is-supported', channelAllowed);
     powerCard.classList.remove('is-paused');
-    powerTitle.textContent = 'Ski is Active';
-    subSection.classList.remove('disabled');
+    subSection.classList.toggle('disabled', channelAllowed);
     statsRow.classList.remove('disabled');
-    autoSkipToggle.disabled = false;
-    muteAdsToggle.disabled = false;
-    dimAdsToggle.disabled = false;
+    autoSkipToggle.disabled = channelAllowed;
+    muteAdsToggle.disabled = channelAllowed;
+    dimAdsToggle.disabled = channelAllowed;
 
-    if (isAutoSkip) {
-      powerSubtitle.textContent = 'Auto-skipping ads';
-      powerHint.replaceChildren(
-        document.createTextNode('Auto-skip active ⚡ (or press '),
-        createKbd(keyLabel),
-        document.createTextNode(')')
-      );
+    if (channelAllowed && activeTabChannel) {
+      powerTitle.textContent = 'Supporting Creator';
+      powerSubtitle.textContent = `Paused on ${activeTabChannel.name}`;
+      powerHint.textContent = 'Ads play normally on this creator channel.';
     } else {
-      powerSubtitle.textContent = 'Hotkey mode active';
-      powerHint.replaceChildren(
-        document.createTextNode('Press '),
-        createKbd(keyLabel),
-        document.createTextNode(' during an ad to skip')
-      );
+      powerTitle.textContent = 'Ski is Active';
+      if (isAutoSkip) {
+        powerSubtitle.textContent = 'Auto-skipping ads';
+        powerHint.replaceChildren(
+          document.createTextNode('Auto-skip active ⚡ (or press '),
+          createKbd(keyLabel),
+          document.createTextNode(')')
+        );
+      } else {
+        powerSubtitle.textContent = 'Hotkey mode active';
+        powerHint.replaceChildren(
+          document.createTextNode('Press '),
+          createKbd(keyLabel),
+          document.createTextNode(' during an ad to skip')
+        );
+      }
     }
   } else {
-    powerCard.classList.remove('is-active');
+    powerCard.classList.remove('is-active', 'is-supported');
     powerCard.classList.add('is-paused');
     powerTitle.textContent = 'Ski is Paused';
     powerSubtitle.textContent = 'Extension is turned off';
@@ -136,8 +201,27 @@ function renderPowerState(settings: SkiSettings): void {
 masterToggle.addEventListener('change', async () => {
   const enabled = masterToggle.checked;
   cachedSettings.enabled = enabled;
+  renderChannelCard(cachedSettings);
   renderPowerState(cachedSettings);
   await saveSettings({ enabled });
+});
+
+// ── Toggle Channel Allowlist ─────────────────────────────────────────
+
+channelAllowlistToggle.addEventListener('change', async () => {
+  if (!activeTabChannel) return;
+  const key = normalizeChannelKey(activeTabChannel.key);
+  if (!key) return;
+
+  const current = sanitizeAllowlistedChannels(cachedSettings.allowlistedChannels);
+  const nextList = channelAllowlistToggle.checked
+    ? sanitizeAllowlistedChannels([key, ...current])
+    : current.filter(entry => entry !== key);
+
+  cachedSettings.allowlistedChannels = nextList;
+  renderChannelCard(cachedSettings);
+  renderPowerState(cachedSettings);
+  await saveSettings({ allowlistedChannels: nextList });
 });
 
 // ── Toggle Auto-Skip ─────────────────────────────────────────────────
@@ -182,35 +266,29 @@ fullSettingsLink.addEventListener('click', (e) => {
 // ── Live Storage Updates ─────────────────────────────────────────────
 
 browser.storage.onChanged.addListener(async (changes, areaName) => {
-  if (areaName === 'local') {
+  if (
+    areaName === 'local' &&
+    ('skipCount' in changes ||
+      'autoSkipCount' in changes ||
+      'manualSkipCount' in changes ||
+      'dailySkips' in changes ||
+      'recentSkips' in changes)
+  ) {
     const stats = await loadStats();
     skipCountEl.textContent = stats.skipCount.toLocaleString();
     timeSavedEl.textContent = `~${formatTimeSaved(stats.skipCount)}`;
     todayCountEl.textContent = getSkipsToday(stats).toLocaleString();
   }
+});
 
-  if (areaName === 'sync') {
-    if ('enabled' in changes) {
-      cachedSettings.enabled = Boolean(changes.enabled.newValue ?? DEFAULT_SETTINGS.enabled);
-      masterToggle.checked = cachedSettings.enabled;
-    }
-    if ('autoSkip' in changes) {
-      cachedSettings.autoSkip = Boolean(changes.autoSkip.newValue ?? DEFAULT_SETTINGS.autoSkip);
-      autoSkipToggle.checked = cachedSettings.autoSkip;
-    }
-    if ('muteAds' in changes) {
-      cachedSettings.muteAds = Boolean(changes.muteAds.newValue ?? DEFAULT_SETTINGS.muteAds);
-      muteAdsToggle.checked = cachedSettings.muteAds;
-    }
-    if ('dimAds' in changes) {
-      cachedSettings.dimAds = Boolean(changes.dimAds.newValue ?? DEFAULT_SETTINGS.dimAds);
-      dimAdsToggle.checked = cachedSettings.dimAds;
-    }
-    if ('keyCode' in changes || 'ctrlKey' in changes || 'altKey' in changes || 'shiftKey' in changes || 'metaKey' in changes) {
-      cachedSettings = await loadSettings();
-    }
-    renderPowerState(cachedSettings);
-  }
+subscribeSettingsChanges((nextSettings) => {
+  cachedSettings = nextSettings;
+  masterToggle.checked = nextSettings.enabled;
+  autoSkipToggle.checked = nextSettings.autoSkip;
+  muteAdsToggle.checked = nextSettings.muteAds;
+  dimAdsToggle.checked = nextSettings.dimAds;
+  renderChannelCard(nextSettings);
+  renderPowerState(nextSettings);
 });
 
 // ── Start ────────────────────────────────────────────────────────────

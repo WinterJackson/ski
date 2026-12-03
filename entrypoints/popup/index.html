@@ -39,6 +39,20 @@
       <p class="power-hint" id="power-hint">Press <kbd id="hotkey-display">Tab</kbd> during an ad to skip it</p>
     </div>
 
+    <!-- Creator Allowlist Card (visible only on YouTube video/Shorts tabs) -->
+    <div class="channel-card" id="channel-card" hidden>
+      <div class="toggle-row">
+        <div class="toggle-info channel-info">
+          <span class="toggle-label">Support this channel</span>
+          <span class="toggle-sublabel channel-name" id="channel-name-label"></span>
+        </div>
+        <label class="switch channel-switch" for="channel-allowlist-toggle" aria-label="Support this channel by pausing Ski on its videos">
+          <input type="checkbox" id="channel-allowlist-toggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
     <!-- Secondary Settings: Auto-Skip & Mute Ads -->
     <div class="sub-section" id="sub-section">
       <div class="toggle-row">
@@ -92,7 +106,7 @@
     </div>
 
     <footer>
-      <span class="version">v<span id="version">1.0.4</span></span>
+      <span class="version">v<span id="version">1.0.5</span></span>
       <div class="footer-links">
         <a href="https://paystack.shop/pay/ski-extension" target="_blank" rel="noopener" class="donate-link" title="Support Ski Extension">☕ Support</a>
         <span class="footer-dot">·</span>

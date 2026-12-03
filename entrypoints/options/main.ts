@@ -20,7 +20,14 @@ import {
   formatTimeSaved,
   getSkipsToday,
   getSkipsThisWeek,
-  validateSettings,
+  subscribeSettingsChanges,
+  isSyncEnabled,
+  setSyncEnabled,
+  serializeSettingsExport,
+  parseImportedSettings,
+  normalizeChannelKey,
+  sanitizeAllowlistedChannels,
+  formatChannelDisplay,
   DEFAULT_SETTINGS,
   type SkiSettings,
   type SkiStats,
@@ -41,8 +48,22 @@ const dimAdsCheckbox = document.getElementById('dim-ads') as HTMLInputElement;
 const dimOpacityRow = document.getElementById('dim-opacity-row') as HTMLElement;
 const dimOpacityInput = document.getElementById('dim-opacity') as HTMLInputElement;
 const dimOpacityValueEl = document.getElementById('dim-opacity-value') as HTMLElement;
+const autoDismissPauseCheckbox = document.getElementById('auto-dismiss-pause-prompt') as HTMLInputElement;
 const trackHistoryCheckbox = document.getElementById('track-history') as HTMLInputElement;
 const versionEl = document.getElementById('version') as HTMLElement;
+
+// Creator allowlist elements
+const allowlistInput = document.getElementById('allowlist-input') as HTMLInputElement;
+const allowlistAddBtn = document.getElementById('allowlist-add-btn') as HTMLButtonElement;
+const allowlistError = document.getElementById('allowlist-error') as HTMLElement;
+const allowlistListEl = document.getElementById('allowlist-list') as HTMLElement;
+
+// Profile sync & JSON backup elements
+const syncEnabledCheckbox = document.getElementById('sync-enabled') as HTMLInputElement;
+const exportSettingsBtn = document.getElementById('export-settings-btn') as HTMLButtonElement;
+const importSettingsBtn = document.getElementById('import-settings-btn') as HTMLButtonElement;
+const importSettingsFile = document.getElementById('import-settings-file') as HTMLInputElement;
+const backupStatusEl = document.getElementById('backup-status') as HTMLElement;
 
 // Touch/mobile elements
 const touchBanner = document.getElementById('touch-banner') as HTMLElement;
@@ -196,9 +217,14 @@ async function init(): Promise<void> {
   const manifest = browser.runtime.getManifest();
   versionEl.textContent = manifest.version ?? '1.0.0';
 
-  // Load settings and stats in parallel, and apply phone/tablet/TV Auto-Skip default if first run
-  const [loadedSettings, stats] = await Promise.all([loadSettings(), loadStats()]);
+  // Load settings, sync preference, and stats in parallel, and apply phone/tablet/TV Auto-Skip default if first run
+  const [loadedSettings, syncOn, stats] = await Promise.all([
+    loadSettings(),
+    isSyncEnabled(),
+    loadStats(),
+  ]);
   currentSettings = await ensureDeviceAutoSkipDefault(loadedSettings);
+  syncEnabledCheckbox.checked = syncOn;
 
   // Touch / Smart TV adaptive UI
   if (isTouchDevice || isTVDevice) {
@@ -242,6 +268,7 @@ function updateUI(): void {
   autoSkipCheckbox.checked = currentSettings.autoSkip;
   muteAdsCheckbox.checked = currentSettings.muteAds;
   dimAdsCheckbox.checked = currentSettings.dimAds;
+  autoDismissPauseCheckbox.checked = currentSettings.autoDismissPausePrompt;
   trackHistoryCheckbox.checked = currentSettings.trackHistory;
 
   // Dependent toggles are disabled when Ski itself is paused
@@ -249,6 +276,7 @@ function updateUI(): void {
   muteAdsCheckbox.disabled = !currentSettings.enabled;
   dimAdsCheckbox.disabled = !currentSettings.enabled;
   showToastCheckbox.disabled = !currentSettings.enabled;
+  autoDismissPauseCheckbox.disabled = !currentSettings.enabled;
   renderDimOpacityControl(
     currentSettings.dimOpacity,
     !currentSettings.enabled || !currentSettings.dimAds
@@ -257,8 +285,49 @@ function updateUI(): void {
   // Show conflict warning
   conflictWarning.hidden = !hasYouTubeConflict(currentSettings);
 
+  // Render allowlist
+  renderAllowlist(currentSettings.allowlistedChannels);
+
   // Show/hide recent activity section
   recentActivitySection.hidden = !currentSettings.trackHistory;
+}
+
+function renderAllowlist(channels: readonly string[]): void {
+  allowlistListEl.replaceChildren();
+  if (!channels || channels.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'hint allowlist-empty';
+    p.textContent =
+      'No creators allowlisted yet. You can also toggle support directly from the toolbar popup on any video.';
+    allowlistListEl.appendChild(p);
+    return;
+  }
+
+  for (const key of channels) {
+    const item = document.createElement('div');
+    item.className = 'allowlist-item';
+
+    const label = document.createElement('span');
+    label.className = 'allowlist-handle';
+    label.textContent = formatChannelDisplay(key);
+    label.title = key;
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'allowlist-remove-btn';
+    removeBtn.textContent = 'Remove';
+    removeBtn.setAttribute('aria-label', `Remove ${formatChannelDisplay(key)} from allowlist`);
+    removeBtn.addEventListener('click', async () => {
+      const next = currentSettings.allowlistedChannels.filter(entry => entry !== key);
+      currentSettings.allowlistedChannels = next;
+      renderAllowlist(next);
+      await saveSettings({ allowlistedChannels: next });
+    });
+
+    item.appendChild(label);
+    item.appendChild(removeBtn);
+    allowlistListEl.appendChild(item);
+  }
 }
 
 function updateStats(stats: SkiStats): void {
@@ -531,6 +600,107 @@ trackHistoryCheckbox.addEventListener('change', async () => {
   showSaveConfirm(trackHistoryCheckbox);
 });
 
+autoDismissPauseCheckbox.addEventListener('change', async () => {
+  currentSettings.autoDismissPausePrompt = autoDismissPauseCheckbox.checked;
+  await saveSettings({ autoDismissPausePrompt: currentSettings.autoDismissPausePrompt });
+  showSaveConfirm(autoDismissPauseCheckbox);
+});
+
+// ── Creator Allowlist Management ─────────────────────────────────────
+
+async function addAllowlistFromInput(): Promise<void> {
+  const key = normalizeChannelKey(allowlistInput.value);
+  if (!key) {
+    allowlistError.textContent = 'Enter a YouTube @handle, channel URL, or channel name.';
+    allowlistError.hidden = false;
+    return;
+  }
+  allowlistError.hidden = true;
+  const next = sanitizeAllowlistedChannels([key, ...currentSettings.allowlistedChannels]);
+  currentSettings.allowlistedChannels = next;
+  allowlistInput.value = '';
+  renderAllowlist(next);
+  await saveSettings({ allowlistedChannels: next });
+}
+
+allowlistAddBtn.addEventListener('click', () => {
+  void addAllowlistFromInput();
+});
+
+allowlistInput.addEventListener('input', () => {
+  allowlistError.hidden = true;
+});
+
+allowlistInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    void addAllowlistFromInput();
+  }
+});
+
+// ── Profile Sync & JSON Backup ───────────────────────────────────────
+
+function showBackupStatus(message: string, isError = false): void {
+  backupStatusEl.textContent = message;
+  backupStatusEl.classList.toggle('is-error', isError);
+  backupStatusEl.hidden = false;
+}
+
+syncEnabledCheckbox.addEventListener('change', async () => {
+  const enabled = syncEnabledCheckbox.checked;
+  currentSettings = await setSyncEnabled(enabled);
+  updateUI();
+  showSaveConfirm(syncEnabledCheckbox);
+  showBackupStatus(
+    enabled
+      ? 'Cross-device sync enabled — using synced profile settings.'
+      : 'Device-local profile enabled — settings on this device stay independent.',
+  );
+});
+
+exportSettingsBtn.addEventListener('click', () => {
+  const json = serializeSettingsExport(currentSettings);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  link.href = url;
+  link.download = `ski-settings-${dateStamp}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  showBackupStatus(`Exported settings to ski-settings-${dateStamp}.json.`);
+});
+
+importSettingsBtn.addEventListener('click', () => {
+  importSettingsFile.value = '';
+  importSettingsFile.click();
+});
+
+importSettingsFile.addEventListener('change', async () => {
+  const file = importSettingsFile.files?.[0];
+  if (!file) return;
+
+  if (file.size > 1024 * 1024) {
+    showBackupStatus('Backup file is too large (max 1 MB).', true);
+    return;
+  }
+
+  try {
+    const rawText = await file.text();
+    const imported = parseImportedSettings(rawText);
+    currentSettings = imported;
+    await markDeviceAutoSkipConfigured();
+    await saveSettings(imported);
+    updateUI();
+    showBackupStatus(`Imported settings from ${file.name}.`);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to import settings.';
+    showBackupStatus(message, true);
+  }
+});
+
 // ── Clear History ────────────────────────────────────────────────────
 
 clearHistoryBtn.addEventListener('click', async () => {
@@ -596,19 +766,21 @@ document.getElementById('theme-toggle')?.addEventListener('click', cycleTheme);
 
 // ── Live Stats Updates ───────────────────────────────────────────────
 
-browser.storage.onChanged.addListener(async (changes, areaName) => {
-  if (areaName === 'sync') {
-    const updated: Partial<SkiSettings> = {};
-    for (const [key, change] of Object.entries(changes)) {
-      if (key in DEFAULT_SETTINGS) {
-        (updated as Record<string, unknown>)[key] = change.newValue;
-      }
-    }
-    currentSettings = validateSettings({ ...currentSettings, ...updated });
-    updateUI();
-  }
+subscribeSettingsChanges(async (nextSettings) => {
+  currentSettings = nextSettings;
+  syncEnabledCheckbox.checked = await isSyncEnabled();
+  updateUI();
+});
 
-  if (areaName === 'local' && ('skipCount' in changes || 'autoSkipCount' in changes || 'manualSkipCount' in changes || 'dailySkips' in changes || 'recentSkips' in changes)) {
+browser.storage.onChanged.addListener(async (changes, areaName) => {
+  if (
+    areaName === 'local' &&
+    ('skipCount' in changes ||
+      'autoSkipCount' in changes ||
+      'manualSkipCount' in changes ||
+      'dailySkips' in changes ||
+      'recentSkips' in changes)
+  ) {
     const stats = await loadStats();
     updateStats(stats);
   }

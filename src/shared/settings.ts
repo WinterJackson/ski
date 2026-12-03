@@ -1,8 +1,14 @@
 /**
  * Typed settings, defaults, validation, and storage helpers.
- * Settings are stored in chrome.storage.sync so they follow the user across devices.
+ * Supports syncing via browser.storage.sync or decoupling a device onto
+ * browser.storage.local, plus JSON export/import and creator allowlisting.
  * Stats are stored in chrome.storage.local (device-specific, larger quota).
  */
+
+export const SYNC_PREF_KEY = 'ski_sync_enabled';
+export const LOCAL_SETTINGS_KEY = 'ski_local_settings';
+export const SETTINGS_EXPORT_SCHEMA = 'ski-settings-v1';
+const MAX_ALLOWLISTED_CHANNELS = 200;
 
 export interface SkiSettings {
   [key: string]: unknown;
@@ -38,6 +44,10 @@ export interface SkiSettings {
   dimAds: boolean;
   /** Opacity percentage (10-100) for the black ad player curtain (100 = solid black) */
   dimOpacity: number;
+  /** Creator channel identifiers/handles where ad skipping, muting & dimming pause */
+  allowlistedChannels: string[];
+  /** Automatically click YouTube's "Video paused. Continue watching?" idle prompt */
+  autoDismissPausePrompt: boolean;
 }
 
 /** A single skip event recorded in the recent activity log */
@@ -98,6 +108,8 @@ export const DEFAULT_SETTINGS: SkiSettings = {
   muteAds: true,
   dimAds: false,
   dimOpacity: 100,
+  allowlistedChannels: [],
+  autoDismissPausePrompt: false,
 };
 
 /** YouTube's own keyboard shortcuts — warn on conflict */
@@ -131,6 +143,80 @@ export function hasYouTubeConflict(settings: SkiSettings): boolean {
   const hasModifier = settings.ctrlKey || settings.altKey || settings.shiftKey || settings.metaKey;
   if (hasModifier) return false;
   return YOUTUBE_SHORTCUTS.has(settings.keyCode);
+}
+
+/**
+ * Normalize a YouTube channel URL, path, @handle, or display name into a
+ * canonical lowercase identifier (`@handle`, `channel/uc...`, `c/...`, `user/...`, or name).
+ */
+export function normalizeChannelKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  let candidate = trimmed;
+  try {
+    if (/^https?:\/\//i.test(candidate)) {
+      candidate = new URL(candidate).pathname;
+    }
+  } catch {
+    // Not a full URL — treat as handle/path/name below
+  }
+
+  // Strip query/hash fragments and leading slashes
+  candidate = candidate.split(/[?#]/)[0]?.trim() ?? '';
+
+  const handleMatch = candidate.match(/(?:^|\/)(@[^\s/?#&]+)/i);
+  if (handleMatch?.[1]) {
+    return handleMatch[1].toLowerCase();
+  }
+
+  const channelMatch = candidate.match(/(?:^|\/)(channel\/[a-z0-9_-]+)/i);
+  if (channelMatch?.[1]) {
+    return channelMatch[1].toLowerCase();
+  }
+
+  const legacyMatch = candidate.match(/(?:^|\/)((?:c|user)\/[^/]+)/i);
+  if (legacyMatch?.[1]) {
+    return legacyMatch[1].toLowerCase();
+  }
+
+  return candidate.replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
+}
+
+/** Format a stored channel key concisely for display in Popup/Options */
+export function formatChannelDisplay(key: string): string {
+  if (!key) return '';
+  if (key.startsWith('@')) return key;
+  if (key.startsWith('channel/')) return `ID: ${key.slice('channel/'.length)}`;
+  if (key.startsWith('c/') || key.startsWith('user/')) return key.slice(key.indexOf('/') + 1);
+  return key;
+}
+
+/** Check whether a channel key or display name is currently allowlisted */
+export function isChannelAllowlisted(
+  channelKeyOrName: string | null | undefined,
+  allowlistedChannels: readonly string[],
+): boolean {
+  if (!channelKeyOrName || allowlistedChannels.length === 0) return false;
+  const normalized = normalizeChannelKey(channelKeyOrName);
+  if (!normalized) return false;
+  return allowlistedChannels.some(entry => normalizeChannelKey(entry) === normalized);
+}
+
+/** Sanitize, normalize, deduplicate, and cap allowlisted channels */
+export function sanitizeAllowlistedChannels(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const normalized = normalizeChannelKey(item);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+    if (out.length >= MAX_ALLOWLISTED_CHANNELS) break;
+  }
+  return out;
 }
 
 /** Validate that settings have sane values */
@@ -171,22 +257,169 @@ export function validateSettings(settings: Partial<SkiSettings>): SkiSettings {
       typeof settings.dimOpacity === 'number' && Number.isFinite(settings.dimOpacity)
         ? Math.min(100, Math.max(10, Math.round(settings.dimOpacity)))
         : DEFAULT_SETTINGS.dimOpacity,
+    allowlistedChannels: sanitizeAllowlistedChannels(settings.allowlistedChannels),
+    autoDismissPausePrompt: typeof settings.autoDismissPausePrompt === 'boolean'
+      ? settings.autoDismissPausePrompt
+      : DEFAULT_SETTINGS.autoDismissPausePrompt,
   };
 }
 
-/** Load settings from storage, with defaults for missing values */
+/** Check whether this device is syncing settings via chrome.storage.sync */
+export async function isSyncEnabled(): Promise<boolean> {
+  try {
+    const res = await browser.storage.local.get({ [SYNC_PREF_KEY]: true });
+    return typeof res[SYNC_PREF_KEY] === 'boolean' ? res[SYNC_PREF_KEY] : true;
+  } catch {
+    return true;
+  }
+}
+
+/** Load settings from active storage backend (sync or device-local fallback) */
 export async function loadSettings(): Promise<SkiSettings> {
   try {
-    const stored = await browser.storage.sync.get(DEFAULT_SETTINGS);
-    return validateSettings(stored as Partial<SkiSettings>);
+    const syncOn = await isSyncEnabled();
+    if (syncOn) {
+      const stored = await browser.storage.sync.get(DEFAULT_SETTINGS);
+      return validateSettings(stored as Partial<SkiSettings>);
+    }
+
+    const local = await browser.storage.local.get(LOCAL_SETTINGS_KEY);
+    const storedLocal = local[LOCAL_SETTINGS_KEY];
+    if (storedLocal && typeof storedLocal === 'object' && !Array.isArray(storedLocal)) {
+      return validateSettings(storedLocal as Partial<SkiSettings>);
+    }
+    return { ...DEFAULT_SETTINGS };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
-/** Save settings to storage */
+/** Save settings to the active storage backend (sync or device-local fallback) */
 export async function saveSettings(settings: Partial<SkiSettings>): Promise<void> {
-  await browser.storage.sync.set(settings);
+  const sanitizedPatch: Partial<SkiSettings> = { ...settings };
+  if ('allowlistedChannels' in sanitizedPatch) {
+    sanitizedPatch.allowlistedChannels = sanitizeAllowlistedChannels(
+      sanitizedPatch.allowlistedChannels,
+    );
+  }
+
+  const syncOn = await isSyncEnabled();
+  if (syncOn) {
+    await browser.storage.sync.set(sanitizedPatch);
+    return;
+  }
+
+  const current = await loadSettings();
+  const merged = validateSettings({ ...current, ...sanitizedPatch });
+  await browser.storage.local.set({ [LOCAL_SETTINGS_KEY]: merged });
+}
+
+/**
+ * Enable or disable cross-device setting sync for THIS device.
+ * - Turning Sync OFF snapshots current settings into `browser.storage.local` so this device operates independently.
+ * - Turning Sync ON switches back to `browser.storage.sync` and returns the synced settings.
+ */
+export async function setSyncEnabled(enabled: boolean): Promise<SkiSettings> {
+  if (!enabled) {
+    const current = await loadSettings();
+    await browser.storage.local.set({
+      [SYNC_PREF_KEY]: false,
+      [LOCAL_SETTINGS_KEY]: current,
+    });
+    return current;
+  }
+
+  await browser.storage.local.set({ [SYNC_PREF_KEY]: true });
+  return loadSettings();
+}
+
+/** Subscribe to effective settings changes across both sync and local device profiles */
+export function subscribeSettingsChanges(
+  onChange: (settings: SkiSettings) => void,
+): () => void {
+  const listener = async (
+    changes: Record<string, { newValue?: unknown }>,
+    areaName: string,
+  ) => {
+    if (areaName === 'sync') {
+      const hasKnownKey = Object.keys(changes).some(k => k in DEFAULT_SETTINGS);
+      if (!hasKnownKey) return;
+      if (!(await isSyncEnabled())) return;
+      onChange(await loadSettings());
+      return;
+    }
+
+    if (
+      areaName === 'local' &&
+      (LOCAL_SETTINGS_KEY in changes || SYNC_PREF_KEY in changes)
+    ) {
+      onChange(await loadSettings());
+    }
+  };
+
+  browser.storage.onChanged.addListener(listener);
+  return () => browser.storage.onChanged.removeListener(listener);
+}
+
+/** Serialize settings into a versioned JSON backup string */
+export function serializeSettingsExport(settings: SkiSettings): string {
+  return JSON.stringify(
+    {
+      schema: SETTINGS_EXPORT_SCHEMA,
+      exportedAt: new Date().toISOString(),
+      settings: validateSettings(settings),
+    },
+    null,
+    2,
+  );
+}
+
+/** Parse and strictly validate an imported settings JSON string */
+export function parseImportedSettings(jsonText: string): SkiSettings {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('Invalid JSON file. Please select a valid Ski settings backup.');
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid backup format: expected a JSON object.');
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if ('schema' in obj && obj.schema !== SETTINGS_EXPORT_SCHEMA) {
+    throw new Error(`Unsupported backup schema: ${String(obj.schema)}.`);
+  }
+
+  const rawSettings =
+    'settings' in obj && obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)
+      ? (obj.settings as Record<string, unknown>)
+      : obj;
+
+  const knownKeys = Object.keys(rawSettings).filter(k => k in DEFAULT_SETTINGS);
+  if (knownKeys.length === 0) {
+    throw new Error('Backup contains no recognized Ski Extension settings.');
+  }
+
+  for (const key of knownKeys) {
+    const value = rawSettings[key];
+    const defaultVal = DEFAULT_SETTINGS[key];
+    if (typeof defaultVal === 'boolean' && typeof value !== 'boolean') {
+      throw new Error(`Invalid value for "${key}": expected boolean.`);
+    }
+    if (typeof defaultVal === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
+      throw new Error(`Invalid value for "${key}": expected number.`);
+    }
+    if (typeof defaultVal === 'string' && (typeof value !== 'string' || value.trim().length === 0)) {
+      throw new Error(`Invalid value for "${key}": expected non-empty string.`);
+    }
+    if (Array.isArray(defaultVal) && !Array.isArray(value)) {
+      throw new Error(`Invalid value for "${key}": expected list.`);
+    }
+  }
+
+  return validateSettings(rawSettings as Partial<SkiSettings>);
 }
 
 /** Increment the skip counter (stored locally) — DEPRECATED, use recordSkip */

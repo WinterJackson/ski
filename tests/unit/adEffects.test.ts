@@ -11,6 +11,15 @@ import {
   DIM_OPACITY_VAR,
   MANUAL_DIM_ATTR,
   CURTAIN_ATTR,
+  CURTAIN_BRAND_ATTR,
+  CURTAIN_AVATAR_ATTR,
+  CURTAIN_MONOGRAM_ATTR,
+  CURTAIN_IMG_ATTR,
+  CURTAIN_TITLE_ATTR,
+  CURTAIN_CHANNEL_ATTR,
+  CURTAIN_FOOTER_ATTR,
+  CURTAIN_LOGO_ATTR,
+  CURTAIN_NEXT_TITLE_ATTR,
   SKIP_VISIBLE_ATTR,
   SKIP_BRANCH_ATTR,
   DEFAULT_CONSECUTIVE_HOLD_MS,
@@ -312,5 +321,68 @@ describe('adEffects', () => {
     expect(player.getAttribute(MANUAL_DIM_ATTR)).toBe('true');
     expect(skipBtn.getAttribute(SKIP_VISIBLE_ATTR)).toBe('true');
     expect(interstitial.getAttribute(SKIP_BRANCH_ATTR)).toBe('true');
+  });
+
+  it('renders top-left circular channel profile + title/channel and bottom-left Ski logo + next playlist video cleanly', () => {
+    const { player } = createPlayer(false);
+    player.classList.add('ad-showing');
+
+    // Without channel/video metadata and without playlist: top-left hidden, bottom-left shows ONLY Ski logo SVG
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+    });
+
+    const brand = player.querySelector<HTMLElement>(`[${CURTAIN_BRAND_ATTR}="true"]`)!;
+    const badge = brand.querySelector<HTMLElement>(`[${CURTAIN_AVATAR_ATTR}="true"]`)!;
+    const monogram = badge.querySelector<HTMLElement>(`[${CURTAIN_MONOGRAM_ATTR}="true"]`)!;
+    const img = badge.querySelector<HTMLImageElement>(`[${CURTAIN_IMG_ATTR}="true"]`)!;
+    const titleEl = brand.querySelector<HTMLElement>(`[${CURTAIN_TITLE_ATTR}="true"]`)!;
+    const channelEl = brand.querySelector<HTMLElement>(`[${CURTAIN_CHANNEL_ATTR}="true"]`)!;
+
+    const footer = player.querySelector<HTMLElement>(`[${CURTAIN_FOOTER_ATTR}="true"]`)!;
+    const skiLogo = footer.querySelector<HTMLElement>(`[${CURTAIN_LOGO_ATTR}="true"]`)!;
+    const nextTitleEl = footer.querySelector<HTMLElement>(`[${CURTAIN_NEXT_TITLE_ATTR}="true"]`)!;
+
+    expect(brand.style.display).toBe('none');
+    expect(badge.querySelector('svg')).toBeNull();
+    expect(skiLogo.querySelector('svg')).not.toBeNull();
+    expect(nextTitleEl.style.display).toBe('none');
+
+    // With channel profile, video title, channel name, and next playlist item
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+      channelAvatarUrl: 'https://yt3.ggpht.com/creator-avatar=s88',
+      channelName: 'Veritasium',
+      videoTitle: 'The Simplest Math Problem No One Can Solve',
+      nextPlaylistTitle: 'Why No One Has Measured The Speed Of Light',
+    });
+
+    expect(brand.style.display).toBe('flex');
+    expect(img.getAttribute('src')).toBe('https://yt3.ggpht.com/creator-avatar=s88');
+    expect(titleEl.textContent).toBe('The Simplest Math Problem No One Can Solve');
+    expect(channelEl.textContent).toBe('Veritasium');
+    expect(nextTitleEl.textContent).toBe('Why No One Has Measured The Speed Of Light');
+    expect(nextTitleEl.style.display).toBe('block');
+
+    Object.defineProperty(img, 'naturalWidth', { value: 88, configurable: true });
+    img.dispatchEvent(new Event('load'));
+    expect(img.style.display).toBe('block');
+    expect(monogram.style.display).toBe('none');
+    expect(badge.getAttribute('data-ski-avatar-source')).toBe('channel');
+
+    // Broken image keeps top-left circular monogram + title/channel without putting Ski logo in top-left
+    img.dispatchEvent(new Event('error'));
+    expect(img.style.display).toBe('none');
+    expect(monogram.style.display).toBe('block');
+    expect(monogram.textContent).toBe('V');
+    expect(badge.getAttribute('data-ski-avatar-source')).toBe('monogram');
+    expect(titleEl.textContent).toBe('The Simplest Math Problem No One Can Solve');
+    expect(channelEl.textContent).toBe('Veritasium');
   });
 });

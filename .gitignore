@@ -33,3 +33,7 @@ dist/
 
 # Coverage
 coverage/
+
+# Playwright artifacts
+test-results/
+playwright-report/

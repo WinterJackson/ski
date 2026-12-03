@@ -14,8 +14,8 @@
   <img src="https://img.shields.io/badge/Chrome-Manifest_V3-34A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome MV3" />
   <img src="https://img.shields.io/badge/Firefox-Supported-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Firefox" />
   <img src="https://img.shields.io/badge/TypeScript-Ready-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Tests-115_Passing-success?style=for-the-badge" alt="Tests" />
-  <a href="https://github.com/WinterJackson/ski/releases/tag/v1.0.4"><img src="https://img.shields.io/badge/Version-v1.0.4-3ea6ff?style=for-the-badge" alt="Version v1.0.4" /></a>
+  <img src="https://img.shields.io/badge/Tests-132_Unit_%2B_E2E-success?style=for-the-badge" alt="Tests" />
+  <a href="https://github.com/WinterJackson/ski/releases/tag/v1.0.5"><img src="https://img.shields.io/badge/Version-v1.0.5-3ea6ff?style=for-the-badge" alt="Version v1.0.5" /></a>
 </p>
 
 <p align="center">
@@ -54,9 +54,12 @@ Most tools that deal with ads use invasive tactics: injecting network filters, f
 - 🔁 **Consecutive Ad Handling** — Automatically handles back-to-back ads (Ad 1 of 2 → Ad 2 of 2). A single keypress skips Ad 1 and handles Ad 2 cleanly without double-counting. Works in both manual and auto-skip modes.
 - 🔄 **Configurable Hotkey** — Change to any key or key combination (e.g., `Shift+S`, `X`, `Ctrl+.`) from the options page. Changes apply instantly across all YouTube tabs — no reload needed.
 
-### Ad Comfort, Blackout & Device Support (v1.0.3 – v1.0.4)
+### Ad Comfort, Blackout & Device Support (v1.0.3 – v1.0.5)
+- ❤️ **Creator Allowlist ("Support Favorite Channels")** — One-click **"Support this channel"** toggle in the toolbar Popup (plus full handle manager in Options) pauses skipping, muting, and dimming on chosen creators and tints that tab's badge green (`SUP`).
+- 🔄 **Per-Device Sync Toggle & JSON Backup** — Decouple individual browsers/TVs onto device-local storage without touching your synced profile, and export/import validated JSON setting backups offline.
+- ▶️ **Auto-Dismiss "Continue watching?" Prompts** — Opt-in idle prompt watcher safely clicks **Yes** on YouTube's playback pause check during long playlists or music sessions (ignoring destructive dialogs).
 - 🔇 **Auto-Mute During Ads** *(Default ON)* — Automatically silences `<video>` audio and syncs YouTube's speaker icon via the player's internal `mute()` / `unMute()` API while ads play, then restores your exact pre-ad mute state when the last ad finishes.
-- 🌑 **Solid Opaque Blackout Curtain + Opacity Slider** *(Opt-in, 100% Solid Black Default)* — Covers the entire player container (video, banners, post-ad interstitial cards, and controls) with a solid `#000` blackout curtain adjustable from `10%–100%` in Options (plus a quick **Dim Ads** toggle in the Popup). In **Manual Mode**, the native **Skip** button stays elevated above the curtain; in **Auto-Skip Mode**, zero ad UI pierces the curtain.
+- 🌑 **Solid Opaque Blackout Curtain + Corner Context** *(Opt-in, 100% Solid Black Default)* — Covers the player container with a `#000` curtain (`10%–100%` opacity slider), displaying the circular creator avatar, video title, and channel name top-left and the circular Ski logo + next playlist video bottom-left with container-query responsiveness. In **Manual Mode**, the native **Skip** button stays elevated above the curtain; in **Auto-Skip Mode**, zero ad UI pierces the curtain.
 - 📱 **Phones, Tablets, Shorts & Smart TVs** — Per-device first-run initialization (`ski_device_autoskip_init` in local storage) defaults **Auto-Skip** to `ON` on phones, tablets (even in Desktop-site mode), and Smart TV / Leanback browsers (`youtube.com/tv`), supports TV remote keys (`MediaTrackNext`, `ColorF0Red`, context-aware `Enter`/`OK`), scales toast UI for 10-foot viewing, and handles `#shorts-player` and slow cellular player loads.
 - 🔗 **Uninterrupted Multi-Ad Continuity** — Immediate-Enter / Debounced-Exit hold state machine keeps audio muted and the blackout curtain active across consecutive ads (`Ad 1 of 2` → `Ad 2 of 2`) and post-ad `.ytp-ad-action-interstitial` cards until the final ad finishes.
 - ⚡ **Zero-Reflow Frame Coalescing** — `playerObserver` coalesces player class mutations to at most once per animation frame (`requestAnimationFrame`), ignores `#inline-preview-player` hover previews, and performs zero layout reads during ad-state evaluation.
@@ -234,14 +237,16 @@ ski/
 ├── src/
 │   ├── content/
 │   │   ├── adEffects.ts        # Auto-Mute + opaque container dimming & consecutive-ad hold
-│   │   ├── selectors.ts        # 18 CSS selectors, 30+ language strings, aria patterns
+│   │   ├── channel.ts          # Creator @handle / channel ID extraction (Desktop/Mobile/Shorts)
+│   │   ├── selectors.ts        # 18+ CSS selectors, 30+ language strings, aria patterns
 │   │   ├── detector.ts         # 4-layer detection, 8-signal heuristic, realistic click engine
 │   │   ├── hotkey.ts           # Keyboard event evaluator & typing guard
+│   │   ├── idlePrompt.ts       # Opt-in "Continue watching?" idle prompt dismissal
 │   │   ├── observer.ts         # SPA route listener & rAF-coalesced two-tier observers
 │   │   └── toast.ts            # Non-intrusive shadow DOM confirmation toast
 │   └── shared/
 │       ├── device.ts           # Phone, tablet & Smart TV auto-skip defaults + local device init
-│       ├── settings.ts         # Settings schema, stats tracking, validators, formatters
+│       ├── settings.ts         # Settings schema, sync/local storage, backup, allowlist & stats
 │       └── keycombo.ts         # Hotkey serializer, parser, & code/key mapper
 ├── public/
 │   ├── ski-main.js             # Main-world helper (moviePlayer.skipAd() & mute/unMute() sync)
@@ -249,9 +254,12 @@ ski/
 ├── tests/
 │   ├── fixtures/
 │   │   └── player-states.ts    # DOM fixtures including nuclear obfuscation tests
-│   └── unit/                   # 115 automated unit & fixture tests across 7 suites
+│   ├── e2e/                    # Playwright real-browser Chromium & Firefox compositing specs
+│   └── unit/                   # 132 automated unit & fixture tests across 9 suites
+├── eslint.config.js            # ESLint 9 flat TypeScript configuration
+├── playwright.config.ts        # Cross-browser Chromium & Firefox Playwright configuration
 ├── wxt.config.ts               # WXT cross-browser framework configuration
-├── vitest.config.ts            # Test runner configuration
+├── vitest.config.ts            # Unit test runner configuration
 └── package.json
 ```
 
@@ -311,9 +319,11 @@ Ski Extension follows strict privacy-first guidelines:
 | :--- | :--- |
 | `pnpm dev` | Starts dev server with live hot-reloading in Chrome |
 | `pnpm dev:firefox` | Starts dev server targeting Firefox |
-| `pnpm test` | Runs complete Vitest test suite (115 unit & fixture tests) |
+| `pnpm test` | Runs complete Vitest test suite (132 unit & fixture tests) |
+| `pnpm test:e2e` | Runs Playwright Chromium & Firefox real-browser CSS/compositing specs |
 | `pnpm test:watch` | Runs Vitest in interactive watch mode |
 | `pnpm test:coverage` | Runs tests with V8 code coverage report |
+| `pnpm lint` | Runs ESLint 9 across all TypeScript sources and tests |
 | `pnpm compile` | Runs TypeScript type checker (`tsc --noEmit`) |
 | `pnpm build` | Compiles optimized Chrome MV3 bundle into `.output/chrome-mv3` |
 | `pnpm build:firefox` | Compiles Firefox MV2 bundle into `.output/firefox-mv2` |
@@ -325,13 +335,16 @@ Ski Extension follows strict privacy-first guidelines:
 | Test File | Tests | Coverage |
 | :--- | :---: | :--- |
 | `detector.test.ts` | 46 | Detection layers, zero-layout ad detection, interstitials, pointer-events, heuristic scoring, nuclear obfuscation, multilingual, role=button, click engine |
-| `settings.test.ts` | 20 | Validation, mute/dim defaults & opacity clamping, conflict detection, time formatting, daily/weekly counters |
+| `settings.test.ts` | 23 | Validation, allowlist normalization, JSON export/import, sync-vs-local isolation, opacity clamping, conflict detection, counters |
 | `keycombo.test.ts` | 15 | Serialization, parsing, formatting, round-trips, `event.key` TV remote fallback, modifier matching |
 | `hotkey.test.ts` | 12 | Key matching, typing guard, repeat suppression, TV remote keys, modifier combos |
-| `adEffects.test.ts` | 10 | Auto-mute, solid blackout curtain & opacity, Manual Skip elevation, interstitial handling, multi-ad continuity |
+| `adEffects.test.ts` | 11 | Auto-mute, solid blackout curtain & opacity, Manual Skip elevation, interstitial handling, corner overlays, multi-ad continuity |
 | `observer.test.ts` | 8 | Frame-coalesced class observer, `className` overwrite recovery, Manual/Auto-Skip isolation, multi-ad continuity |
+| `channel.test.ts` | 9 | Desktop, Mobile (`ytm`), and Shorts (`[is-active]`) creator, title, avatar & playlist extraction + ad link exclusion |
 | `device.test.ts` | 4 | Phone/tablet/touchscreen-laptop separation, Desktop-site tablet detection, touchless Android TV, per-device local defaults |
-| **Total** | **115** | |
+| `idlePrompt.test.ts` | 4 | Continue-watching prompt auto-dismiss, closed wrapper guard, cooldown enforcement, destructive dialog exclusion |
+| **Playwright (`tests/e2e/`)** | **5 × 2 browsers** | Real Chromium & Firefox CSS compositing (`elementFromPoint`), pixel verification, interstitial cards, Auto-Skip lock, responsive corner overlays & idle prompt |
+| **Total** | **132 unit + 10 E2E runs** | |
 
 ---
 

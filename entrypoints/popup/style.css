@@ -36,6 +36,7 @@
 }
 
 html {
+  width: 440px;
   /* Rounded popup window frame */
   border-radius: 20px;
   overflow: hidden;
@@ -43,7 +44,8 @@ html {
 }
 
 body {
-  width: 320px;
+  width: 440px;
+  min-width: 440px;
   margin: 0;
   padding: 0;
   background: var(--bg);
@@ -60,7 +62,7 @@ body {
 /* ── Outer Card (20px Rounded Frame) ─────────────────────────────────── */
 
 .popup-card {
-  padding: 16px;
+  padding: 20px 22px;
   border-radius: 20px;
   border: 1px solid var(--border);
   background: var(--bg);
@@ -74,7 +76,7 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .header-left {
@@ -131,8 +133,8 @@ footer a:focus-visible {
   background: var(--surface);
   border: 1.5px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px 16px;
-  margin-bottom: 12px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
   transition: border-color 0.25s, box-shadow 0.25s, background 0.25s;
 }
 
@@ -144,6 +146,47 @@ footer a:focus-visible {
 .power-card.is-paused {
   border-color: var(--border);
   background: var(--surface);
+}
+
+.power-card.is-supported {
+  border-color: rgba(48, 209, 88, 0.45);
+  box-shadow: 0 0 16px rgba(48, 209, 88, 0.12);
+}
+
+.power-card.is-supported .status-indicator {
+  background: var(--success);
+  box-shadow: 0 0 8px rgba(48, 209, 88, 0.6);
+}
+
+/* ── Creator Allowlist Card ─────────────────────────────────────────── */
+
+.channel-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+  margin-bottom: 14px;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.channel-card.is-supported {
+  border-color: rgba(48, 209, 88, 0.45);
+}
+
+.channel-info {
+  min-width: 0;
+  padding-right: 10px;
+}
+
+.channel-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-switch input:checked + .slider {
+  background: var(--success);
 }
 
 .power-header {
@@ -215,8 +258,8 @@ footer a:focus-visible {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px 16px;
-  margin-bottom: 12px;
+  padding: 14px 18px;
+  margin-bottom: 14px;
   transition: opacity 0.25s, filter 0.25s;
 }
 
@@ -230,11 +273,12 @@ footer a:focus-visible {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 14px;
 }
 
 .toggle-row + .toggle-row {
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--border);
 }
 
@@ -333,8 +377,8 @@ kbd {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px 8px;
-  margin-bottom: 12px;
+  padding: 14px 10px;
+  margin-bottom: 14px;
   transition: opacity 0.25s;
 }
 
@@ -430,7 +474,7 @@ footer a:hover {
 
 /* ── Mobile / TV Sheet Responsiveness ───────────────────────────────── */
 
-@media (pointer: coarse), (max-width: 319px) {
+@media (pointer: coarse), (max-width: 279px) {
   html,
   body {
     width: 100%;

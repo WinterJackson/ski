@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="manifest.open_in_tab" content="true" />
   <title>Ski Extension Options</title>
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -130,6 +131,63 @@
         </label>
         <span class="save-check" aria-hidden="true">✓</span>
       </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Auto-dismiss "Continue watching?" prompts</span>
+          <p class="hint">Automatically clicks Yes when YouTube pauses long playlists or music for an idle check.</p>
+        </div>
+        <label class="switch" for="auto-dismiss-pause-prompt">
+          <input type="checkbox" id="auto-dismiss-pause-prompt" />
+          <span class="slider"></span>
+        </label>
+        <span class="save-check" aria-hidden="true">✓</span>
+      </div>
+    </section>
+
+    <section class="card" id="allowlist-section">
+      <h2>❤️ Creator Allowlist</h2>
+      <p class="hint allowlist-desc">Pause ad skipping, muting, and dimming on favorite creators so ads play normally to support them.</p>
+      <div class="allowlist-form">
+        <input
+          type="text"
+          id="allowlist-input"
+          class="text-input"
+          placeholder="@handle or youtube.com/@creator"
+          aria-label="YouTube channel handle or URL to allowlist"
+        />
+        <button id="allowlist-add-btn" type="button">Add</button>
+      </div>
+      <p id="allowlist-error" class="warning" hidden></p>
+      <div id="allowlist-list" class="allowlist-list" role="region" aria-label="Allowlisted creator channels">
+        <p class="hint allowlist-empty">No creators allowlisted yet. You can also toggle support directly from the toolbar popup on any video.</p>
+      </div>
+    </section>
+
+    <section class="card" id="profile-backup-section">
+      <h2>🔄 Profile &amp; Backup</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Sync settings across devices</span>
+          <p class="hint">Off keeps this device's settings independent in local storage (ideal for TVs or dedicated profiles).</p>
+        </div>
+        <label class="switch" for="sync-enabled">
+          <input type="checkbox" id="sync-enabled" checked />
+          <span class="slider"></span>
+        </label>
+        <span class="save-check" aria-hidden="true">✓</span>
+      </div>
+      <div class="setting-row backup-row">
+        <div class="setting-info">
+          <span class="setting-label">Backup &amp; Restore</span>
+          <p class="hint">Export or import all preferences and allowlisted channels as a portable JSON file.</p>
+        </div>
+        <div class="backup-actions">
+          <button id="export-settings-btn" type="button" class="btn-secondary-sm">⬇ Export JSON</button>
+          <button id="import-settings-btn" type="button" class="btn-secondary-sm">⬆ Import JSON</button>
+          <input type="file" id="import-settings-file" accept="application/json,.json" hidden />
+        </div>
+      </div>
+      <p id="backup-status" class="backup-status" role="status" aria-live="polite" hidden></p>
     </section>
 
     <section class="card" id="hotkey-section">
@@ -252,7 +310,7 @@
 
     <footer>
       <p>
-        <strong>Ski Extension</strong> v<span id="version">1.0.4</span> ·
+        <strong>Ski Extension</strong> v<span id="version">1.0.5</span> ·
         <a href="https://github.com/WinterJackson/ski" target="_blank" rel="noopener">GitHub</a> ·
         Built by <a href="https://github.com/WinterJackson" target="_blank" rel="noopener">Winter Jackson</a>, under <a href="https://xinteck.co.ke/" target="_blank" rel="noopener">Xinteck Digital Solutions</a>.
       </p>

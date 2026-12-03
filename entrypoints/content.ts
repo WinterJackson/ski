@@ -32,13 +32,24 @@ import {
   resetAdEffectsState,
   syncSkipButtonVisibility,
 } from '../src/content/adEffects';
+import {
+  extractActiveChannel,
+  extractActiveVideoTitle,
+  extractNextPlaylistTitle,
+  type ActiveChannelInfo,
+} from '../src/content/channel';
+import {
+  startIdlePromptWatcher,
+  updateIdlePromptWatcher,
+  stopIdlePromptWatcher,
+} from '../src/content/idlePrompt';
 import { showToast, hideToast } from '../src/content/toast';
 import {
   loadSettings,
   recordSkip,
-  validateSettings,
+  subscribeSettingsChanges,
+  isChannelAllowlisted,
   type SkiSettings,
-  DEFAULT_SETTINGS,
 } from '../src/shared/settings';
 import {
   ensureDeviceAutoSkipDefault,
@@ -95,23 +106,135 @@ export default defineContentScript({
     settings = await ensureDeviceAutoSkipDefault(settings);
     const isTVMode = isSmartTVDevice();
 
+    // ── Active creator channel, video title, & next playlist tracking ──
+    let activeChannel: ActiveChannelInfo | null = null;
+    let activeVideoTitle: string | null = null;
+    let activeNextPlaylistTitle: string | null = null;
+    let channelRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function isChannelAllowedNow(): boolean {
+      return Boolean(
+        activeChannel && isChannelAllowlisted(activeChannel.key, settings.allowlistedChannels),
+      );
+    }
+
+    function isEffectiveEnabled(): boolean {
+      return settings.enabled && !isChannelAllowedNow();
+    }
+
+    function notifyBackgroundChannelState(): void {
+      try {
+        void browser.runtime
+          .sendMessage({
+            type: 'SKI_CHANNEL_STATE',
+            allowlisted: isChannelAllowedNow(),
+            channel: activeChannel,
+          })
+          .catch(() => { /* background may be asleep or unavailable in tests */ });
+      } catch {
+        // Non-critical
+      }
+    }
+
+    function clearChannelRetry(): void {
+      if (channelRetryTimer) {
+        clearTimeout(channelRetryTimer);
+        channelRetryTimer = null;
+      }
+    }
+
+    function refreshActiveChannel(options: {
+      withRetry?: boolean;
+      previousKey?: string | null;
+      suppressRuntimeSync?: boolean;
+    } = {}): void {
+      clearChannelRetry();
+      const { withRetry = false, previousKey = null, suppressRuntimeSync = false } = options;
+      let retries = 0;
+
+      const check = () => {
+        channelRetryTimer = null;
+        const isFirstCheck = retries === 0;
+        const next = extractActiveChannel();
+        const nextTitle = extractActiveVideoTitle();
+        const nextPlaylist = extractNextPlaylistTitle();
+        const prevKey = activeChannel?.key ?? null;
+        const nextKey = next?.key ?? null;
+        const prevAvatar = activeChannel?.avatarUrl ?? null;
+        const nextAvatar = next?.avatarUrl ?? null;
+        const channelChanged =
+          nextKey !== prevKey ||
+          (next !== null && (next.name !== activeChannel?.name || nextAvatar !== prevAvatar));
+        const titleChanged = nextTitle !== activeVideoTitle;
+        const playlistChanged = nextPlaylist !== activeNextPlaylistTitle;
+
+        if (channelChanged) {
+          activeChannel = next;
+          notifyBackgroundChannelState();
+        }
+        if (titleChanged) {
+          activeVideoTitle = nextTitle;
+        }
+        if (playlistChanged) {
+          activeNextPlaylistTitle = nextPlaylist;
+        }
+        if ((channelChanged || titleChanged || playlistChanged) && (!isFirstCheck || !suppressRuntimeSync)) {
+          applyEffectiveRuntimeState();
+        }
+
+        const inPlaylistUrl = new URLSearchParams(location.search).has('list');
+        // Wait briefly when DOM/avatar/title/playlist hasn't hydrated yet OR still holds the pre-navigation channel
+        const needsSettle =
+          !next ||
+          (previousKey !== null && next.key === previousKey) ||
+          nextAvatar === null ||
+          nextTitle === null ||
+          (inPlaylistUrl && nextPlaylist === null);
+        const maxRetries = !next ? 8 : 5;
+        if (withRetry && needsSettle && retries < maxRetries) {
+          retries++;
+          channelRetryTimer = setTimeout(check, 350);
+        }
+      };
+
+      check();
+    }
+
+    try {
+      browser.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+        if (msg && typeof msg === 'object' && (msg as { type?: string }).type === 'SKI_GET_CHANNEL') {
+          const latest = extractActiveChannel();
+          // Avoid letting background/embed subframes race ahead of top-frame channel info with null
+          if (!isTopFrame && !latest) {
+            return undefined;
+          }
+          const prevKey = activeChannel?.key ?? null;
+          const prevAvatar = activeChannel?.avatarUrl ?? null;
+          if (latest) {
+            activeChannel = latest;
+          } else if (isTopFrame) {
+            activeChannel = null;
+          }
+          if ((activeChannel?.key ?? null) !== prevKey || (activeChannel?.avatarUrl ?? null) !== prevAvatar) {
+            notifyBackgroundChannelState();
+            applyEffectiveRuntimeState();
+          }
+          sendResponse({
+            channel: activeChannel,
+            allowlisted: isChannelAllowedNow(),
+          });
+          return true;
+        }
+        return undefined;
+      });
+    } catch {
+      // Non-critical if runtime messaging is unavailable
+    }
+
     // ── Video title capture (for opt-in history tracking) ──
     function getVideoTitle(): string | undefined {
       if (!settings.trackHistory) return undefined;
-
-      // Method 1: document.title is the most reliable across all YouTube layouts
-      const pageTitle = document.title;
-      if (pageTitle && pageTitle !== 'YouTube') {
-        return pageTitle.replace(/ - YouTube$/, '').trim() || undefined;
-      }
-
-      // Method 2: DOM element fallback for desktop, mobile (ytm), and TV (ytlr)
-      const titleEl = document.querySelector(
-        'h1.ytd-watch-metadata yt-formatted-string, #info h1 yt-formatted-string, h1.ytd-video-primary-info-renderer, .slim-video-metadata-header-modern h2, ytm-slim-video-information-renderer h2, ytlr-video-title'
-      );
-      if (titleEl?.textContent) return titleEl.textContent.trim();
-
-      return 'Unknown video';
+      return activeVideoTitle ?? extractActiveVideoTitle() ?? 'Unknown video';
     }
 
     // ── Single Toast Lifecycle Controller ──
@@ -181,7 +304,7 @@ export default defineContentScript({
     let manualEscalationTimer: ReturnType<typeof setTimeout> | null = null;
 
     function onSkipSuccess(method: 'manual' | 'auto'): void {
-      if (!settings.enabled) return;
+      if (!isEffectiveEnabled()) return;
       const now = Date.now();
       if (now - lastRecordedSkipAt < MIN_SKIP_DEDUP_MS) {
         return;
@@ -196,7 +319,7 @@ export default defineContentScript({
     // --- Keydown handler (capture phase on window so YouTube cannot intercept first) ---
     // Strict human mouse parity: 1 keypress = 1 skip of the currently visible Skip button.
     function onKeyDown(event: KeyboardEvent): void {
-      if (!settings.enabled) return;
+      if (!isEffectiveEnabled()) return;
       if (!shouldTriggerSkip(event, settings, isTVMode)) return;
 
       const button = findSkipButton();
@@ -219,7 +342,7 @@ export default defineContentScript({
       if (manualEscalationTimer) clearTimeout(manualEscalationTimer);
       manualEscalationTimer = setTimeout(() => {
         manualEscalationTimer = null;
-        if (!settings.enabled) return;
+        if (!isEffectiveEnabled()) return;
         const player = getPlayerElement();
         if (findSkipButton() === button) {
           seekAdVideoIfStillShowing();
@@ -232,22 +355,58 @@ export default defineContentScript({
 
     window.addEventListener('keydown', onKeyDown, { capture: true });
 
-    // --- Player observer (handles auto-skip, auto-mute, and dimming) ---
+    // --- Player observer (handles auto-skip, auto-mute, dimming, and idle prompt watcher) ---
     function getObserverConfig() {
       return {
         autoSkip: settings.autoSkip,
         effects: {
-          enabled: settings.enabled,
+          enabled: isEffectiveEnabled(),
           muteAds: settings.muteAds,
           dimAds: settings.dimAds,
           dimOpacity: settings.dimOpacity,
           revealSkipButton: !settings.autoSkip,
+          channelAvatarUrl: activeChannel?.avatarUrl ?? null,
+          channelName: activeChannel?.name ?? null,
+          videoTitle: activeVideoTitle,
+          nextPlaylistTitle: activeNextPlaylistTitle,
         },
         onSkip: () => onSkipSuccess('auto'),
       };
     }
 
+    function applyEffectiveRuntimeState(): void {
+      const enabledNow = isEffectiveEnabled();
+      if (!enabledNow) {
+        if (manualEscalationTimer) {
+          clearTimeout(manualEscalationTimer);
+          manualEscalationTimer = null;
+        }
+        if (toastWatchTimer) {
+          clearInterval(toastWatchTimer);
+          toastWatchTimer = null;
+        }
+        toastActive = false;
+        try { hideToast(); } catch { /* non-critical */ }
+      }
+      updatePlayerObserverConfig(getObserverConfig());
+      updateIdlePromptWatcher({ enabled: enabledNow && settings.autoDismissPausePrompt });
+    }
+
+    activeChannel = extractActiveChannel();
+    activeVideoTitle = extractActiveVideoTitle();
+    activeNextPlaylistTitle = extractNextPlaylistTitle();
+    notifyBackgroundChannelState();
     startPlayerObserver(getObserverConfig());
+    startIdlePromptWatcher({ enabled: isEffectiveEnabled() && settings.autoDismissPausePrompt });
+    const inPlaylistInit = new URLSearchParams(location.search).has('list');
+    if (
+      !activeChannel ||
+      !activeChannel.avatarUrl ||
+      !activeVideoTitle ||
+      (inPlaylistInit && !activeNextPlaylistTitle)
+    ) {
+      refreshActiveChannel({ withRetry: true, suppressRuntimeSync: true });
+    }
 
     // --- SPA navigation: re-initialize when YouTube navigates ---
     onYouTubeNavigate(() => {
@@ -264,39 +423,24 @@ export default defineContentScript({
       try { hideToast(); } catch { /* non-critical */ }
 
       // Stop observer & restore any active ad effects BEFORE resetting state
+      const previousKey = activeChannel?.key ?? null;
       stopAutoSkip();
+      stopIdlePromptWatcher();
       resetAdEffectsState();
+      refreshActiveChannel({
+        withRetry: true,
+        previousKey,
+        suppressRuntimeSync: true,
+      });
       startPlayerObserver(getObserverConfig());
+      startIdlePromptWatcher({ enabled: isEffectiveEnabled() && settings.autoDismissPausePrompt });
     });
 
-    // --- Live settings sync ---
-    browser.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== 'sync') return;
-
-      const updated: Partial<SkiSettings> = {};
-      for (const [key, change] of Object.entries(changes)) {
-        if (key in DEFAULT_SETTINGS) {
-          (updated as Record<string, unknown>)[key] = change.newValue;
-        }
-      }
-
-      // Merge & validate so cleared keys fall back to DEFAULT_SETTINGS
-      settings = validateSettings({ ...settings, ...updated });
-
-      if (!settings.enabled) {
-        if (manualEscalationTimer) {
-          clearTimeout(manualEscalationTimer);
-          manualEscalationTimer = null;
-        }
-        if (toastWatchTimer) {
-          clearInterval(toastWatchTimer);
-          toastWatchTimer = null;
-        }
-        toastActive = false;
-        try { hideToast(); } catch { /* non-critical */ }
-      }
-
-      updatePlayerObserverConfig(getObserverConfig());
+    // --- Live settings sync (respects both sync and device-local storage modes) ---
+    subscribeSettingsChanges((nextSettings) => {
+      settings = nextSettings;
+      notifyBackgroundChannelState();
+      applyEffectiveRuntimeState();
     });
   },
 });

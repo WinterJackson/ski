@@ -38,35 +38,39 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Type check
         run: pnpm compile
 
-      - name: Run tests
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run unit tests
         run: pnpm test
 
-      - name: Build Chrome (MV3)
-        run: pnpm build
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
 
-      - name: Build Firefox (MV2)
-        run: pnpm build:firefox
+      - name: Run browser compositing E2E tests
+        run: pnpm test:e2e
 
-      - name: Zip Chrome
+      - name: Build & Zip Chrome (MV3)
         run: pnpm zip
 
-      - name: Zip Firefox
+      - name: Build & Zip Firefox (MV2) & Sources
         run: pnpm zip:firefox
 
-      - name: Upload Chrome zip
+      - name: Upload Chrome MV3 zip
         uses: actions/upload-artifact@v4
         with:
           name: ski-extension-chrome-mv3
-          path: .output/*.zip
+          path: .output/*-chrome.zip
 
-      - name: Upload Firefox zip
+      - name: Upload Firefox MV2 & Source zips
         uses: actions/upload-artifact@v4
         with:
           name: ski-extension-firefox-mv2
-          path: .output/*.zip
-
+          path: |
+            .output/*-firefox.zip
+            .output/*-sources.zip

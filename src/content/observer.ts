@@ -175,13 +175,20 @@ function getEffectiveAdOptions(config: PlayerObserverConfig = currentConfig): Ad
   };
 }
 
+function isInsideCurtain(node: Node | null): boolean {
+  if (!node) return false;
+  const el = node instanceof Element ? node : node.parentElement;
+  return Boolean(el?.closest(`[${CURTAIN_ATTR}="true"]`));
+}
+
 function isPureCurtainMutation(mutations: MutationRecord[]): boolean {
   if (mutations.length === 0) return false;
   return mutations.every(
     m =>
-      m.type === 'childList' &&
-      Array.from(m.addedNodes).every(n => n instanceof Element && n.hasAttribute(CURTAIN_ATTR)) &&
-      Array.from(m.removedNodes).every(n => n instanceof Element && n.hasAttribute(CURTAIN_ATTR)),
+      isInsideCurtain(m.target) ||
+      (m.type === 'childList' &&
+        Array.from(m.addedNodes).every(n => n instanceof Element && n.hasAttribute(CURTAIN_ATTR)) &&
+        Array.from(m.removedNodes).every(n => n instanceof Element && n.hasAttribute(CURTAIN_ATTR))),
   );
 }
 

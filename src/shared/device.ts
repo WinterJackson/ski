@@ -99,7 +99,7 @@ export async function markDeviceAutoSkipConfigured(): Promise<void> {
  * before visiting YouTube.
  */
 export async function ensureDeviceAutoSkipDefault(settings: SkiSettings): Promise<SkiSettings> {
-  let localInitialized = false;
+  let localInitialized: boolean;
   try {
     const res = await browser.storage.local.get({ [DEVICE_AUTOSKIP_INIT_KEY]: false });
     localInitialized = Boolean(res[DEVICE_AUTOSKIP_INIT_KEY]);

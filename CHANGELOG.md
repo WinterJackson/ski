@@ -5,6 +5,28 @@ All notable changes to Ski Extension will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.5] - 2026-12-03
+
+### Added
+- **Creator Allowlist ("Don't Skip on Favorite Channels")**:
+  - Added `src/content/channel.ts` to extract canonical `@handle` / `/channel/...` IDs and display names across Desktop, Mobile (`m.youtube.com`), and Shorts (`[is-active]`) without requiring additional browser permissions
+  - Added one-click **"Support this channel"** toggle card in the toolbar Popup and a full Allowlisted Channels manager (`Add` / `Remove`) in Options
+  - Automatically pauses Auto-Skip, hotkey skipping, Auto-Mute, and blackout dimming on allowlisted creators, and tints that specific tab's toolbar badge green (`SUP`) in `background.ts`
+- **Profile Sync Decoupling & JSON Backup/Restore**:
+  - Added **"Sync settings across devices"** toggle in Options (`ski_sync_enabled` + `ski_local_settings` in `browser.storage.local`) so individual devices (TVs, HTPCs, un-synced browsers) can run independent settings without affecting synced desktop profiles
+  - Added **Export JSON** (`ski-settings-v1` schema) and **Import JSON** buttons with strict field validation (`parseImportedSettings()`) in Options
+- **Auto-Dismiss "Continue watching?" Idle Prompts**:
+  - Added `src/content/idlePrompt.ts` + opt-in toggle in Options to click `Yes` on YouTube's idle `yt-confirm-dialog-renderer` / `tp-yt-paper-dialog` pause prompt and resume playback safely (ignores destructive confirmation dialogs and enforces a 1500ms cooldown)
+- **Playwright Real-Browser CSS & Compositing E2E Suite (`tests/e2e/`)**:
+  - Tests real Chromium and Firefox stacking contexts, `pointer-events: none` ancestors, `document.elementFromPoint()`, real PNG pixel compositing, `dimOpacity`, `.ytp-ad-action-interstitial` white cards, Auto-Skip isolation, responsive two-corner curtain overlays, and idle prompt handling
+- **Responsive Two-Corner Blackout Curtain Overlay (`adEffects.ts` + `channel.ts`)**:
+  - Top-left corner displays only the circular channel profile image (falling back to a subtle circular monogram if unavailable) alongside the active video title and channel name
+  - Bottom-left corner displays only the circular vector Ski logo alongside the next video title in the playlist queue (hiding the next title when not in a playlist) with container-query sizing (`cqmin`/`cqw`) across compact miniplayers, mobile/Shorts, desktop, and fullscreen
+- **Wider Popup & Full-Tab Options Layouts**:
+  - Expanded the toolbar Popup width (`440px`) and card/toggle spacing, and enabled `manifest.open_in_tab: true` with an `860px` container and roomier card/row spacing for the Options page
+- **ESLint 9 Config & Upgraded CI / Tag Release Workflows**:
+  - Added flat `eslint.config.js` with TypeScript-ESLint and updated `.github/workflows/ci.yml` + `release.yml` to gate on `compile`, `lint`, `test`, and `test:e2e`, and publish `SHA256SUMS.txt` alongside release ZIPs
+
 ## [1.0.4] - 2026-12-01
 
 ### Added
