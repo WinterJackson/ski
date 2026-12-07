@@ -21,6 +21,7 @@ import {
   SKIP_STRINGS,
   SKIP_ARIA_PATTERNS,
 } from './selectors';
+import { dispatchSkipFallbackEvent } from './bridge';
 
 // ── Learned selectors cache ─────────────────────────────────────────────
 
@@ -688,8 +689,11 @@ function learnSelector(button: HTMLElement): void {
 function dispatchRealisticClick(el: HTMLElement): void {
   try {
     const rect = el.getBoundingClientRect();
-    const clientX = rect.left + rect.width / 2;
-    const clientY = rect.top + rect.height / 2;
+    // Apply +/-25% jitter inside the button bounds so telemetry never sees identical dead-center hits
+    const jitterX = (Math.random() - 0.5) * 0.5 * rect.width;
+    const jitterY = (Math.random() - 0.5) * 0.5 * rect.height;
+    const clientX = rect.left + rect.width / 2 + jitterX;
+    const clientY = rect.top + rect.height / 2 + jitterY;
     const commonInit: MouseEventInit = {
       bubbles: true,
       cancelable: true,
@@ -715,23 +719,24 @@ function dispatchRealisticClick(el: HTMLElement): void {
 }
 
 /**
- * Click the skip button using native event dispatch, scoped fallback
- * element clicks, and main-world helper notification.
- *
- * Retry & consecutive-ad coordination is handled by the unified
- * state machine in observer.ts / content.ts (no competing interval timers).
+ * Click the skip button using DOM pointer/mouse dispatch and scoped fallback elements.
+ * Avoids touching YouTube's internal JS skipAd() unless the fallback timer confirms the ad stayed active.
  */
 export function clickSkipButton(button: HTMLElement): void {
-  // ── 1. Focus + realistic pointer/mouse/click sequence on the button ──
+  // ── 1. Focus + jittered pointer/mouse/click sequence on the button ──
   // Native click() bubbles up cleanly to .ytp-ad-skip-button-slot/.ytp-ad-skip-button-container
   try { button.focus({ preventScroll: true }); } catch { /* non-critical */ }
   dispatchRealisticClick(button);
 
   // ── 2. Deduplicated fallback only for sibling/detached skip elements (never re-click ancestors of `button`) ──
   clickAllSkipElements(button);
+}
 
-  // ── 3. Dispatch to main-world helper (handles moviePlayer.skipAd()) ──
-  try { document.dispatchEvent(new CustomEvent('__ski_skip')); } catch { /* noop */ }
+/**
+ * Invoke YouTube's internal main-world player skipAd() ONLY as a fallback when DOM clicks did not clear the ad.
+ */
+export function triggerMainWorldSkipFallback(): void {
+  dispatchSkipFallbackEvent();
 }
 
 /**

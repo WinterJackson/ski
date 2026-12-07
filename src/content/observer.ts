@@ -13,6 +13,7 @@ import { AD_SHOWING_CLASS } from './selectors';
 import {
   findSkipButton,
   clickSkipButton,
+  triggerMainWorldSkipFallback,
   isAdShowing,
   isVisible,
   getPlayerElement,
@@ -86,13 +87,18 @@ const SAFETY_POLL_MS = 500;
 const COOLDOWN_MS = 1500;
 const CONSECUTIVE_GRACE_MS = 2500;
 const MAX_AD_WAIT_MS = 30_000;
+export const AUTO_SKIP_MIN_DELAY_MS = 150;
+export const AUTO_SKIP_MAX_DELAY_MS = 400;
 
 let playerObserver: MutationObserver | null = null;
 let adModuleObserver: MutationObserver | null = null;
 let adModuleTarget: Element | null = null;
 let safetyPollTimer: ReturnType<typeof setInterval> | null = null;
 let attachRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSkipDelayTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingAutoSkipButton: HTMLElement | null = null;
 let escalationTimer: ReturnType<typeof setTimeout> | null = null;
+let seekEscalationTimer: ReturnType<typeof setTimeout> | null = null;
 let rafId: number | null = null;
 let playerEvalRafId: number | null = null;
 let lastEvaluatedClass: string | null = null;
@@ -110,8 +116,36 @@ let currentConfig: PlayerObserverConfig = {
   effects: { enabled: true, muteAds: false, dimAds: false },
 };
 
+const DIM_CLASS_REGEX = new RegExp(`\\b${DIM_CLASS}\\b`, 'g');
+
 function stripDimClass(className: string): string {
-  return className.replace(/\bski-ad-dim\b/g, '').replace(/\s+/g, ' ').trim();
+  return className.replace(DIM_CLASS_REGEX, '').replace(/\s+/g, ' ').trim();
+}
+
+function nextAutoSkipDelayMs(): number {
+  return (
+    AUTO_SKIP_MIN_DELAY_MS +
+    Math.floor(Math.random() * (AUTO_SKIP_MAX_DELAY_MS - AUTO_SKIP_MIN_DELAY_MS + 1))
+  );
+}
+
+function clearPendingAutoSkip(): void {
+  if (autoSkipDelayTimer) {
+    clearTimeout(autoSkipDelayTimer);
+    autoSkipDelayTimer = null;
+  }
+  pendingAutoSkipButton = null;
+}
+
+function clearEscalationTimers(): void {
+  if (escalationTimer) {
+    clearTimeout(escalationTimer);
+    escalationTimer = null;
+  }
+  if (seekEscalationTimer) {
+    clearTimeout(seekEscalationTimer);
+    seekEscalationTimer = null;
+  }
 }
 
 function resetAdTracking(): void {
@@ -153,10 +187,8 @@ function detachAdWatchers(): void {
     clearInterval(safetyPollTimer);
     safetyPollTimer = null;
   }
-  if (escalationTimer) {
-    clearTimeout(escalationTimer);
-    escalationTimer = null;
-  }
+  clearPendingAutoSkip();
+  clearEscalationTimers();
   if (rafId !== null) {
     cancelScheduledFrame(rafId);
     rafId = null;
@@ -420,6 +452,7 @@ function attemptSkip(player: Element, onSkip?: AutoSkipCallback): void {
 
   if (!adActive) {
     resetAdTracking();
+    clearPendingAutoSkip();
     clearSkipButtonElevation(player);
     if (skipState === 'watching_ad' || skipState === 'cooldown') {
       skipState = 'watching_consecutive';
@@ -471,25 +504,53 @@ function attemptSkip(player: Element, onSkip?: AutoSkipCallback): void {
     resetAdTracking();
   }
 
-  clickSkipButton(button);
-  clearSkipButtonElevation(player);
-  if (!countedCurrentAd) {
-    countedCurrentAd = true;
-    lastSkippedButton = button;
-    sawGapAfterSkip = false;
-    onSkip?.();
+  // Wait a human-paced 150-400 ms after the button becomes clickable before dispatching clicks
+  if (autoSkipDelayTimer !== null && pendingAutoSkipButton === button) {
+    return;
   }
-  skipState = 'cooldown';
-  cooldownUntil = now + COOLDOWN_MS;
-  adActiveSince = now;
-
-  // If YouTube ignores untrusted DOM clicks, escalate safely after 350ms
-  // only if this exact ad button is still showing.
-  if (escalationTimer) clearTimeout(escalationTimer);
-  escalationTimer = setTimeout(() => {
-    escalationTimer = null;
-    if (player.isConnected && player.classList.contains(AD_SHOWING_CLASS) && findSkipButton() === button) {
-      seekAdVideoIfStillShowing();
+  clearPendingAutoSkip();
+  pendingAutoSkipButton = button;
+  autoSkipDelayTimer = setTimeout(() => {
+    autoSkipDelayTimer = null;
+    pendingAutoSkipButton = null;
+    if (!currentConfig.autoSkip || !player.isConnected || !isAdShowing(player)) {
+      return;
     }
-  }, 350);
+    const readyButton = findSkipButton();
+    if (!readyButton || !player.contains(readyButton)) {
+      return;
+    }
+
+    clickSkipButton(readyButton);
+    clearSkipButtonElevation(player);
+    const clickAt = Date.now();
+    if (!countedCurrentAd) {
+      countedCurrentAd = true;
+      lastSkippedButton = readyButton;
+      sawGapAfterSkip = false;
+      onSkip?.();
+    }
+    skipState = 'cooldown';
+    cooldownUntil = clickAt + COOLDOWN_MS;
+    adActiveSince = clickAt;
+
+    // Two-stage fallback ONLY if the primary DOM click left this same Skip button active
+    clearEscalationTimers();
+    escalationTimer = setTimeout(() => {
+      escalationTimer = null;
+      if (player.isConnected && isAdShowing(player) && findSkipButton() === readyButton) {
+        triggerMainWorldSkipFallback();
+        seekEscalationTimer = setTimeout(() => {
+          seekEscalationTimer = null;
+          if (
+            player.isConnected &&
+            player.classList.contains(AD_SHOWING_CLASS) &&
+            findSkipButton() === readyButton
+          ) {
+            seekAdVideoIfStillShowing();
+          }
+        }, 220);
+      }
+    }, 150);
+  }, nextAutoSkipDelayMs());
 }

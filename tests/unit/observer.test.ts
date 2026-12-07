@@ -8,9 +8,12 @@ import {
   updatePlayerObserverConfig,
   stopAutoSkip,
   onYouTubeNavigate,
+  AUTO_SKIP_MIN_DELAY_MS,
+  AUTO_SKIP_MAX_DELAY_MS,
 } from '../../src/content/observer';
 import {
   resetAdEffectsState,
+  DIM_CLASS,
   CURTAIN_ATTR,
   MANUAL_DIM_ATTR,
   SKIP_VISIBLE_ATTR,
@@ -69,12 +72,12 @@ describe('observer', () => {
 
     // Before rAF fires, synchronous mutation batch must not have muted or dimmed yet
     expect(video.muted).toBe(false);
-    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+    expect(player.classList.contains(DIM_CLASS)).toBe(false);
 
     await flushMicrotasksAndFrame();
 
     expect(video.muted).toBe(true);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
     // Zero layout/computed-style calls during ad-state evaluation
     expect(getComputedSpy).not.toHaveBeenCalled();
 
@@ -82,11 +85,11 @@ describe('observer', () => {
     player.classList.remove('ad-showing', 'ad-interrupting');
     await flushMicrotasksAndFrame();
     expect(video.muted).toBe(true);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
 
     vi.advanceTimersByTime(DEFAULT_CONSECUTIVE_HOLD_MS);
     expect(video.muted).toBe(false);
-    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+    expect(player.classList.contains(DIM_CLASS)).toBe(false);
   });
 
   it('does not trigger auto-skip when autoSkip is false', async () => {
@@ -122,7 +125,7 @@ describe('observer', () => {
     });
 
     expect(video.muted).toBe(true);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
 
     updatePlayerObserverConfig({
       autoSkip: false,
@@ -130,7 +133,7 @@ describe('observer', () => {
     });
 
     expect(video.muted).toBe(false);
-    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+    expect(player.classList.contains(DIM_CLASS)).toBe(false);
   });
 
   it('keeps player muted and dimmed across consecutive ads via MutationObserver until last ad finishes', async () => {
@@ -150,32 +153,32 @@ describe('observer', () => {
     player.classList.add('ad-showing');
     await flushMicrotasksAndFrame();
     expect(video.muted).toBe(true);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
 
     // Transition gap between Ad 1 and Ad 2 (1.5s)
     player.classList.remove('ad-showing');
     await flushMicrotasksAndFrame();
     vi.advanceTimersByTime(1500);
     expect(video.muted).toBe(true);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
 
     // Ad 2 starts
     badge.textContent = 'Ad 2 of 2';
     player.classList.add('ad-showing');
     await flushMicrotasksAndFrame();
     expect(video.muted).toBe(true);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
 
     // Last ad finishes -> restored after final-ad grace hold
     player.classList.remove('ad-showing');
     badge.remove();
     await flushMicrotasksAndFrame();
     expect(video.muted).toBe(true);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
 
     vi.advanceTimersByTime(FINAL_AD_HOLD_MS);
     expect(video.muted).toBe(false);
-    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+    expect(player.classList.contains(DIM_CLASS)).toBe(false);
   });
 
   it('handles desktop, mobile (state-navigateend), and TV (hashchange) navigation with dedup', () => {
@@ -216,7 +219,7 @@ describe('observer', () => {
     // Ad starts in countdown state -> blacked out, Skip button still hidden
     player.classList.add('ad-showing');
     await flushMicrotasksAndFrame();
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
     expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
 
     // Countdown finishes and Skip button becomes visible inside .ytp-ad-module
@@ -235,10 +238,10 @@ describe('observer', () => {
     vi.advanceTimersByTime(DEFAULT_CONSECUTIVE_HOLD_MS);
     expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
     expect(adModule.hasAttribute(SKIP_BRANCH_ATTR)).toBe(false);
-    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+    expect(player.classList.contains(DIM_CLASS)).toBe(false);
   });
 
-  it('re-applies ski-ad-dim immediately if YouTube overwrites player.className mid-ad', async () => {
+  it('re-applies dim class immediately if YouTube overwrites player.className mid-ad', async () => {
     const { player } = createPlayer(false);
     player.classList.add('ad-showing');
 
@@ -246,17 +249,17 @@ describe('observer', () => {
       autoSkip: false,
       effects: { enabled: true, muteAds: true, dimAds: true, dimOpacity: 100 },
     });
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
 
     // Simulate YouTube overwriting className directly during an ad pod transition
     player.className = 'html5-video-player ad-showing';
-    expect(player.classList.contains('ski-ad-dim')).toBe(false);
+    expect(player.classList.contains(DIM_CLASS)).toBe(false);
 
     await flushMicrotasksAndFrame();
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
   });
 
-  it('keeps physical blackout curtain solid without elevating ad UI during Auto-Skip consecutive ads', async () => {
+  it('keeps physical blackout curtain solid without elevating ad UI during Auto-Skip consecutive ads (with human jitter)', async () => {
     const { player } = createPlayer(false);
     const onSkip = vi.fn();
 
@@ -282,8 +285,14 @@ describe('observer', () => {
     });
 
     await flushMicrotasksAndFrame();
+    // Blackout locks at 0ms while Auto-Skip waits a human-paced delay (>= AUTO_SKIP_MIN_DELAY_MS)
+    expect(onSkip).not.toHaveBeenCalled();
+    expect(AUTO_SKIP_MIN_DELAY_MS).toBeGreaterThanOrEqual(150);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
+
+    vi.advanceTimersByTime(AUTO_SKIP_MAX_DELAY_MS + 10);
     expect(onSkip).toHaveBeenCalledTimes(1);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
     expect(player.hasAttribute(MANUAL_DIM_ATTR)).toBe(false);
     expect(skipBtn.hasAttribute(SKIP_VISIBLE_ATTR)).toBe(false);
     expect(player.querySelector(`[${CURTAIN_ATTR}="true"]`)).not.toBeNull();
@@ -293,7 +302,7 @@ describe('observer', () => {
     player.classList.remove('ad-showing');
     await flushMicrotasksAndFrame();
     vi.advanceTimersByTime(1400);
-    expect(player.classList.contains('ski-ad-dim')).toBe(true);
+    expect(player.classList.contains(DIM_CLASS)).toBe(true);
     expect(player.querySelector(`[${CURTAIN_ATTR}="true"]`)).not.toBeNull();
   });
 });

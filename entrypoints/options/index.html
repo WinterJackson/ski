@@ -144,6 +144,176 @@
       </div>
     </section>
 
+    <section class="card" id="intermission-section">
+      <h2>🎭 Blackout Intermission &amp; AI</h2>
+      <p class="hint allowlist-desc">Display short facts centered on the blackout curtain during ads. Works 100% offline with 1,000 built-in verified facts, or connect optional AI.</p>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label class="setting-label" for="curtain-mode">Center curtain display</label>
+          <p class="hint">Each ad break locks one short 5–15 word fact across consecutive ads so text never flickers.</p>
+        </div>
+        <select id="curtain-mode" class="select-input" aria-label="Center curtain display mode">
+          <option value="off">Off (Clean blackout)</option>
+          <option value="facts">Short Facts</option>
+        </select>
+        <span class="save-check" aria-hidden="true">✓</span>
+      </div>
+
+      <p id="curtain-requires-dim" class="warning" hidden>
+        ⚠️ Enable "Blackout player during ads" above to show messages during ad breaks.
+      </p>
+
+      <div id="curtain-details-panel" hidden>
+        <div class="setting-row">
+          <div class="setting-info">
+            <label class="setting-label" for="curtain-topic-mode">Topic selection</label>
+            <p class="hint">Choose random topics from everything or pick your preferred categories &amp; custom topics.</p>
+          </div>
+          <select id="curtain-topic-mode" class="select-input" aria-label="Curtain topic preference">
+            <option value="random">Random topics</option>
+            <option value="selected">Preferred topics</option>
+          </select>
+          <span class="save-check" aria-hidden="true">✓</span>
+        </div>
+
+        <div id="curtain-topics-panel" class="topics-panel" hidden>
+          <span class="topics-sublabel">Built-in categories</span>
+          <div id="curtain-preset-chips" class="topic-chips" role="group" aria-label="Built-in topic categories"></div>
+
+          <span class="topics-sublabel">Custom topics for AI (up to 5)</span>
+          <div class="allowlist-form">
+            <input
+              type="text"
+              id="custom-topic-input"
+              class="text-input"
+              maxlength="40"
+              placeholder="e.g. Quantum computing, Premier League, Jazz piano"
+              aria-label="Custom topic for AI generation"
+            />
+            <button id="custom-topic-add-btn" type="button">Add</button>
+          </div>
+          <div id="custom-topic-chips" class="topic-chips" aria-label="Custom AI topics"></div>
+          <p class="hint">Offline mode pulls matching built-in categories; custom typed topics require a connected AI provider below.</p>
+        </div>
+
+        <div class="setting-row setting-row-stack">
+          <div class="setting-info">
+            <div class="setting-label-row">
+              <label class="setting-label" for="curtain-topic-prompt">Extra topic &amp; tone instructions (Optional AI)</label>
+              <span id="curtain-topic-prompt-count" class="setting-value-badge">0/180</span>
+            </div>
+            <p class="hint">Guides focus and tone for both Topic Facts and Video/Channel Facts when AI is connected (180 chars max; 5–15 word length rules still apply).</p>
+          </div>
+          <div class="prompt-input-row">
+            <textarea
+              id="curtain-topic-prompt"
+              class="text-input prompt-textarea"
+              rows="2"
+              maxlength="180"
+              placeholder="e.g. Focus on 90s engineering trivia, keep facts crisp and surprising, avoid spoilers"
+              aria-label="Extra topic and tone instructions for AI"
+            ></textarea>
+            <button id="curtain-topic-prompt-save" type="button">Apply</button>
+          </div>
+          <span class="save-check" aria-hidden="true">✓</span>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">Channel &amp; video facts on subsequent ads (Optional AI)</span>
+            <p class="hint">Opening pre-roll ads show a local short fact immediately. Once video details settle, connected AI prepares 10 standby facts about that creator or video subject for later ad breaks. Sends active channel name and video title only to your chosen provider.</p>
+          </div>
+          <label class="switch" for="curtain-video-context">
+            <input type="checkbox" id="curtain-video-context" />
+            <span class="slider"></span>
+          </label>
+          <span class="save-check" aria-hidden="true">✓</span>
+        </div>
+
+        <details id="ai-provider-details" class="ai-details">
+          <summary class="ai-summary">
+            <span>🤖 Optional AI Connection</span>
+            <span id="ai-provider-badge" class="ai-badge">Offline Pack</span>
+          </summary>
+
+          <div class="ai-body">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label class="setting-label" for="ai-provider-select">AI provider</label>
+                <p class="hint">Optional. Leave on Offline Only for zero network requests and zero extra permissions.</p>
+              </div>
+              <select id="ai-provider-select" class="select-input" aria-label="Optional AI provider">
+                <option value="offline">Offline Only (1,000 Built-in)</option>
+                <option value="chrome">Chrome On-Device AI (Gemini Nano)</option>
+                <option value="gemini">Google Gemini API Key</option>
+                <option value="openai">OpenAI API Key</option>
+              </select>
+            </div>
+
+            <p id="ai-chrome-note" class="hint ai-note" hidden></p>
+
+            <div id="ai-gemini-fields" class="ai-fields" hidden>
+              <div class="ai-field-grid">
+                <div>
+                  <label class="topics-sublabel" for="ai-gemini-key">Gemini API key</label>
+                  <input
+                    type="password"
+                    id="ai-gemini-key"
+                    class="text-input"
+                    autocomplete="off"
+                    placeholder="AIza..."
+                  />
+                </div>
+                <div>
+                  <label class="topics-sublabel" for="ai-gemini-model">Model</label>
+                  <input
+                    type="text"
+                    id="ai-gemini-model"
+                    class="text-input"
+                    placeholder="gemini-2.5-flash"
+                  />
+                </div>
+              </div>
+              <p class="hint">Stored strictly on this device in local storage — never synced and never exported in JSON backups.</p>
+            </div>
+
+            <div id="ai-openai-fields" class="ai-fields" hidden>
+              <div class="ai-field-grid">
+                <div>
+                  <label class="topics-sublabel" for="ai-openai-key">OpenAI API key</label>
+                  <input
+                    type="password"
+                    id="ai-openai-key"
+                    class="text-input"
+                    autocomplete="off"
+                    placeholder="sk-..."
+                  />
+                </div>
+                <div>
+                  <label class="topics-sublabel" for="ai-openai-model">Model</label>
+                  <input
+                    type="text"
+                    id="ai-openai-model"
+                    class="text-input"
+                    placeholder="gpt-4o-mini"
+                  />
+                </div>
+              </div>
+              <p class="hint">Stored strictly on this device in local storage — never synced and never exported in JSON backups.</p>
+            </div>
+
+            <div class="ai-actions">
+              <button id="ai-save-test-btn" type="button">Save &amp; Test Connection</button>
+              <button id="ai-refresh-btn" type="button" class="btn-secondary-sm" hidden>Refresh AI Batch</button>
+              <button id="ai-clear-btn" type="button" class="btn-secondary-sm" hidden>Disconnect &amp; Clear Key</button>
+            </div>
+            <p id="ai-status-msg" class="backup-status" role="status" aria-live="polite" hidden></p>
+          </div>
+        </details>
+      </div>
+    </section>
+
     <section class="card" id="allowlist-section">
       <h2>❤️ Creator Allowlist</h2>
       <p class="hint allowlist-desc">Pause ad skipping, muting, and dimming on favorite creators so ads play normally to support them.</p>

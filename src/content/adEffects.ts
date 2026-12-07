@@ -8,25 +8,31 @@
  */
 
 import { isAdShowing, findSkipButton } from './detector';
+import { dispatchMuteBridgeEvent } from './bridge';
+import type { CurtainEntry } from '../shared/curtainValidator';
 
-export const DIM_CLASS = 'ski-ad-dim';
-export const DIM_STYLE_ID = 'ski-ad-dim-style';
-export const DIM_OPACITY_VAR = '--ski-dim-opacity';
-export const MANUAL_DIM_ATTR = 'data-ski-manual';
-export const CURTAIN_ATTR = 'data-ski-curtain';
-export const CURTAIN_BRAND_ATTR = 'data-ski-curtain-brand';
-export const CURTAIN_AVATAR_ATTR = 'data-ski-curtain-avatar';
-export const CURTAIN_MONOGRAM_ATTR = 'data-ski-curtain-monogram';
-export const CURTAIN_IMG_ATTR = 'data-ski-curtain-img';
-export const CURTAIN_META_ATTR = 'data-ski-curtain-meta';
-export const CURTAIN_TITLE_ATTR = 'data-ski-curtain-title';
-export const CURTAIN_CHANNEL_ATTR = 'data-ski-curtain-channel';
-export const CURTAIN_FOOTER_ATTR = 'data-ski-curtain-footer';
-export const CURTAIN_LOGO_ATTR = 'data-ski-curtain-logo';
-export const CURTAIN_NEXT_TITLE_ATTR = 'data-ski-curtain-next-title';
-export const SKIP_VISIBLE_ATTR = 'data-ski-skip-visible';
-export const SKIP_BRANCH_ATTR = 'data-ski-skip-branch';
-export const SKIP_STATIC_ATTR = 'data-ski-skip-static';
+export const DIM_CLASS = '_ytc-dim';
+export const DIM_STYLE_ID = '_ytc-dim-s';
+export const DIM_OPACITY_VAR = '--ytc-dim-a';
+export const MANUAL_DIM_ATTR = 'data-ytc-m';
+export const CURTAIN_ATTR = 'data-ytc-c';
+export const CURTAIN_BRAND_ATTR = 'data-ytc-cb';
+export const CURTAIN_AVATAR_ATTR = 'data-ytc-ca';
+export const CURTAIN_AVATAR_SOURCE_ATTR = 'data-ytc-cas';
+export const CURTAIN_MONOGRAM_ATTR = 'data-ytc-cm';
+export const CURTAIN_IMG_ATTR = 'data-ytc-ci';
+export const CURTAIN_META_ATTR = 'data-ytc-cmeta';
+export const CURTAIN_TITLE_ATTR = 'data-ytc-ct';
+export const CURTAIN_CHANNEL_ATTR = 'data-ytc-cc';
+export const CURTAIN_CENTER_ATTR = 'data-ytc-cf';
+export const CURTAIN_CENTER_KIND_ATTR = 'data-ytc-cfk';
+export const CURTAIN_CENTER_TEXT_ATTR = 'data-ytc-cft';
+export const CURTAIN_FOOTER_ATTR = 'data-ytc-cfoot';
+export const CURTAIN_LOGO_ATTR = 'data-ytc-cl';
+export const CURTAIN_NEXT_TITLE_ATTR = 'data-ytc-cn';
+export const SKIP_VISIBLE_ATTR = 'data-ytc-sv';
+export const SKIP_BRANCH_ATTR = 'data-ytc-sb';
+export const SKIP_STATIC_ATTR = 'data-ytc-ss';
 
 /** Default grace hold across transition gaps between consecutive ads */
 export const DEFAULT_CONSECUTIVE_HOLD_MS = 1200;
@@ -43,6 +49,8 @@ const AD_POD_COUNTER_REGEX =
   /(?:^|\D)(\d+)\s*(?:of|\/|von|de|sur|van|di|av|z|из)\s*(\d+)(?:\D|$)/i;
 
 let effectsSessionActive = false;
+let curtainTextLockedForPod = false;
+let lockedCurtainEntry: CurtainEntry | null = null;
 let wasMutedBeforeAd: boolean | null = null;
 let mutedByAdSession = false;
 let pendingNextAdInPod = false;
@@ -76,8 +84,32 @@ const AD_WRAPPER_SELECTORS =
   '.ytp-ad-player-overlay-layout__ad-info-container,.ytp-ad-player-overlay-instream-user-info,' +
   'ytm-ad-player-overlay-renderer,ytm-ad-action-interstitial-renderer,ytlr-ad-overlay';
 
+const CURTAIN_DISPLAY_FONT_FAMILY = '"Big Shoulders Display", "Impact", "Arial Narrow", sans-serif';
+
+function getBundledDisplayFontFaceCss(): string {
+  try {
+    const rt = (
+      globalThis as unknown as {
+        browser?: { runtime?: { getURL?: (path: string) => string } };
+      }
+    ).browser?.runtime;
+    if (typeof rt?.getURL !== 'function') return '';
+    const fontUrl = rt.getURL('/fonts/BigShouldersDisplay-Latin.woff2');
+    if (!fontUrl) return '';
+    return (
+      `@font-face{font-family:"Big Shoulders Display";font-style:normal;` +
+      `font-weight:500 800;font-display:swap;` +
+      `src:url("${fontUrl}") format("woff2");}`
+    );
+  } catch {
+    return '';
+  }
+}
+
 function buildDimStylesheet(): string {
-  const manualPlayer = `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim[${MANUAL_DIM_ATTR}="true"]`;
+  const fontFaceCss = getBundledDisplayFontFaceCss();
+  const manualPlayer = `${PLAYER_CONTAINER_SELECTOR}.${DIM_CLASS}[${MANUAL_DIM_ATTR}="true"]`;
+  const dimPlayer = `${PLAYER_CONTAINER_SELECTOR}.${DIM_CLASS}`;
   const sharedCurtainBase =
     'display:block!important;position:absolute!important;inset:0!important;' +
     'width:100%!important;height:100%!important;' +
@@ -85,71 +117,95 @@ function buildDimStylesheet(): string {
     'opacity:1!important;visibility:visible!important;pointer-events:none!important;';
 
   return (
+    fontFaceCss +
     /* Ensure mobile & TV wrapper custom elements establish a positioning context and solid black backing */
-    ':is(ytm-player, ytlr-player, .player-container).ski-ad-dim{position:relative!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim{background:#000!important;background-color:#000!important;}` +
+    `:is(ytm-player, ytlr-player, .player-container).${DIM_CLASS}{position:relative!important;}` +
+    `${dimPlayer}{background:#000!important;background-color:#000!important;}` +
     /* Pseudo-element fallback sits strictly behind the physical curtain (2147483644 < 2147483645) so curtain children remain visible */
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim::after{content:""!important;${sharedCurtainBase}z-index:2147483644!important;}` +
+    `${dimPlayer}::after{content:""!important;${sharedCurtainBase}z-index:2147483644!important;}` +
     /* Physical curtain establishes a self-contained container-query frame for responsive badge sizing without touching #movie_player */
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"]{${sharedCurtainBase}z-index:2147483645!important;container-type:size!important;}` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"]{${sharedCurtainBase}z-index:2147483645!important;container-type:size!important;}` +
     /* Top-left corner: circular channel profile image + video name & channel name */
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] > [${CURTAIN_BRAND_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] > [${CURTAIN_BRAND_ATTR}="true"]{` +
     'position:absolute!important;top:clamp(10px,3cqmin,24px)!important;left:clamp(10px,3cqmin,24px)!important;' +
     'max-width:min(640px,calc(100% - clamp(20px,6cqmin,48px)))!important;overflow:hidden!important;' +
     'display:flex!important;align-items:center!important;gap:clamp(8px,2cqmin,14px)!important;' +
     'opacity:1!important;pointer-events:none!important;user-select:none!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_AVATAR_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_AVATAR_ATTR}="true"]{` +
     'position:relative!important;flex-shrink:0!important;' +
     'width:clamp(28px,7cqmin,56px)!important;height:clamp(28px,7cqmin,56px)!important;' +
     'aspect-ratio:1/1!important;border-radius:50%!important;overflow:hidden!important;' +
     'background:#1c222d!important;border:2px solid rgba(255,255,255,0.22)!important;' +
     'box-shadow:0 2px 12px rgba(0,0,0,0.75)!important;box-sizing:border-box!important;display:flex!important;' +
     'align-items:center!important;justify-content:center!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_MONOGRAM_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_MONOGRAM_ATTR}="true"]{` +
     'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
     'font-size:clamp(12px,3cqmin,22px)!important;font-weight:700!important;' +
     'color:rgba(255,255,255,0.88)!important;line-height:1!important;text-transform:uppercase!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_AVATAR_ATTR}="true"] [${CURTAIN_IMG_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_AVATAR_ATTR}="true"] [${CURTAIN_IMG_ATTR}="true"]{` +
     'position:absolute!important;inset:0!important;width:100%!important;height:100%!important;' +
     'object-fit:cover!important;border-radius:50%!important;z-index:2!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_META_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_META_ATTR}="true"]{` +
     'min-width:0!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:2px!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_TITLE_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_TITLE_ATTR}="true"]{` +
     'display:block!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
     'font-size:clamp(11px,2.3cqmin,16px)!important;font-weight:600!important;line-height:1.25!important;' +
     'color:rgba(255,255,255,0.92)!important;white-space:nowrap!important;overflow:hidden!important;' +
     'text-overflow:ellipsis!important;text-shadow:0 1px 4px rgba(0,0,0,0.9)!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_CHANNEL_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_CHANNEL_ATTR}="true"]{` +
     'display:block!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
     'font-size:clamp(10px,1.9cqmin,13px)!important;font-weight:500!important;line-height:1.2!important;' +
     'color:rgba(255,255,255,0.68)!important;white-space:nowrap!important;overflow:hidden!important;' +
     'text-overflow:ellipsis!important;text-shadow:0 1px 4px rgba(0,0,0,0.9)!important;}' +
     /* Bottom-left corner: circular Ski logo + next video in playlist (reserves bottom-right clearance for Skip button) */
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] > [${CURTAIN_FOOTER_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] > [${CURTAIN_FOOTER_ATTR}="true"]{` +
     'position:absolute!important;bottom:clamp(10px,3cqmin,24px)!important;left:clamp(10px,3cqmin,24px)!important;' +
     'max-width:min(520px,calc(100% - clamp(10px,3cqmin,24px) - clamp(112px,28cqw,200px)))!important;overflow:hidden!important;' +
     'display:flex!important;align-items:center!important;gap:clamp(8px,1.8cqmin,12px)!important;' +
     'opacity:1!important;pointer-events:none!important;user-select:none!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_LOGO_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_LOGO_ATTR}="true"]{` +
     'position:relative!important;flex-shrink:0!important;' +
     'width:clamp(24px,5.2cqmin,42px)!important;height:clamp(24px,5.2cqmin,42px)!important;' +
     'aspect-ratio:1/1!important;border-radius:50%!important;overflow:hidden!important;' +
     'background:#0e1420!important;border:1.5px solid rgba(62,166,255,0.45)!important;' +
     'box-shadow:0 2px 10px rgba(0,0,0,0.75)!important;box-sizing:border-box!important;display:block!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_LOGO_ATTR}="true"] svg{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_LOGO_ATTR}="true"] svg{` +
     'display:block!important;width:100%!important;height:100%!important;border-radius:50%!important;}' +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_NEXT_TITLE_ATTR}="true"]{` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_NEXT_TITLE_ATTR}="true"]{` +
     'display:block!important;min-width:0!important;' +
     'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
     'font-size:clamp(11px,2cqmin,14px)!important;font-weight:500!important;line-height:1.25!important;' +
     'color:rgba(255,255,255,0.86)!important;white-space:nowrap!important;overflow:hidden!important;' +
     'text-overflow:ellipsis!important;text-shadow:0 1px 4px rgba(0,0,0,0.9)!important;}' +
-    `@container (max-height:155px){${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [${CURTAIN_CHANNEL_ATTR}="true"]{display:none!important;}}` +
-    /* Keep hidden brand/meta/fallback nodes strictly hidden regardless of flex/block display rules above */
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] > [${CURTAIN_BRAND_ATTR}="true"][hidden],` +
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim > [${CURTAIN_ATTR}="true"] [hidden]{display:none!important;}` +
+    /* Left-aligned intermission fact slot: aligned cleanly with corner axes and clear of top/bottom corners & Skip button */
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] > [${CURTAIN_CENTER_ATTR}="true"]{` +
+    'position:absolute!important;inset:0!important;' +
+    'display:flex!important;flex-direction:column!important;align-items:flex-start!important;justify-content:center!important;' +
+    'text-align:left!important;padding:clamp(64px,18cqh,96px) clamp(24px,6cqw,72px) clamp(64px,18cqh,96px) clamp(10px,3cqmin,24px)!important;' +
+    'gap:clamp(6px,1.5cqmin,10px)!important;box-sizing:border-box!important;' +
+    'opacity:1!important;pointer-events:none!important;user-select:none!important;}' +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_CENTER_KIND_ATTR}="true"]{` +
+    'display:inline-block!important;padding:3px 10px!important;border-radius:999px!important;' +
+    'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;' +
+    'font-size:clamp(10px,1.5cqmin,11px)!important;font-weight:700!important;letter-spacing:0.12em!important;' +
+    'text-transform:uppercase!important;line-height:1.2!important;' +
+    'color:rgba(62,166,255,0.94)!important;background:rgba(255,255,255,0.06)!important;' +
+    'border:1px solid rgba(255,255,255,0.16)!important;}' +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_CENTER_TEXT_ATTR}="true"]{` +
+    'display:block!important;margin:0!important;max-width:min(720px,100%)!important;' +
+    `font-family:${CURTAIN_DISPLAY_FONT_FAMILY}!important;` +
+    'font-size:clamp(22px,4.4cqmin,44px)!important;font-weight:700!important;line-height:1.2!important;' +
+    'letter-spacing:0.025em!important;text-align:left!important;' +
+    'color:rgba(255,255,255,0.94)!important;text-shadow:0 2px 10px rgba(0,0,0,0.85)!important;' +
+    'text-wrap:pretty!important;}' +
+    `@container (max-height:155px){${dimPlayer} > [${CURTAIN_ATTR}="true"] [${CURTAIN_CHANNEL_ATTR}="true"]{display:none!important;}}` +
+    `@container (max-height:220px), (max-width:360px){${dimPlayer} > [${CURTAIN_ATTR}="true"] > [${CURTAIN_CENTER_ATTR}="true"]{display:none!important;}}` +
+    /* Keep hidden brand/meta/center/fallback nodes strictly hidden regardless of flex/block display rules above */
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] > [${CURTAIN_BRAND_ATTR}="true"][hidden],` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] > [${CURTAIN_CENTER_ATTR}="true"][hidden],` +
+    `${dimPlayer} > [${CURTAIN_ATTR}="true"] [hidden]{display:none!important;}` +
     /* Keep full-player YouTube ad & interstitial wrapper layers transparent so no white/card backdrop can leak above curtain */
-    `${PLAYER_CONTAINER_SELECTOR}.ski-ad-dim :is(${AD_WRAPPER_SELECTORS}){` +
+    `${dimPlayer} :is(${AD_WRAPPER_SELECTORS}){` +
     'background:transparent!important;background-color:transparent!important;box-shadow:none!important;z-index:auto!important;isolation:auto!important;}' +
     /* Suppress pseudo-element backdrops on elevated full-player ad/interstitial containers */
     `${manualPlayer} :is(${AD_WRAPPER_SELECTORS})::before,${manualPlayer} :is(${AD_WRAPPER_SELECTORS})::after{` +
@@ -188,11 +244,7 @@ function ensureDimStyle(): void {
 }
 
 function syncMainWorldMute(muted: boolean): void {
-  try {
-    document.dispatchEvent(new CustomEvent('__ski_mute', { detail: { muted } }));
-  } catch {
-    // Non-critical — direct video.muted still works
-  }
+  dispatchMuteBridgeEvent(muted);
 }
 
 function findPlayerVideo(player: Element | null): HTMLVideoElement | null {
@@ -229,7 +281,7 @@ function createSkiFallbackLogoSvg(): SVGSVGElement {
 
   const defs = createSvgEl('defs', {});
   const bgGrad = createSvgEl('linearGradient', {
-    id: 'ski-curtain-logo-bg',
+    id: '_ytc-lg-bg',
     x1: '0%',
     y1: '0%',
     x2: '0%',
@@ -239,7 +291,7 @@ function createSkiFallbackLogoSvg(): SVGSVGElement {
   bgGrad.appendChild(createSvgEl('stop', { offset: '100%', 'stop-color': '#0a0e16' }));
 
   const symGrad = createSvgEl('linearGradient', {
-    id: 'ski-curtain-logo-sym',
+    id: '_ytc-lg-sym',
     x1: '0%',
     y1: '0%',
     x2: '0%',
@@ -258,15 +310,15 @@ function createSkiFallbackLogoSvg(): SVGSVGElement {
       y: '0',
       width: '512',
       height: '512',
-      fill: 'url(#ski-curtain-logo-bg)',
+      fill: 'url(#_ytc-lg-bg)',
     }),
   );
 
   svg.appendChild(
     createSvgEl('path', {
       d: 'M 136 148 L 246 256 L 136 364 Z',
-      fill: 'url(#ski-curtain-logo-sym)',
-      stroke: 'url(#ski-curtain-logo-sym)',
+      fill: 'url(#_ytc-lg-sym)',
+      stroke: 'url(#_ytc-lg-sym)',
       'stroke-width': '6',
       'stroke-linejoin': 'round',
     }),
@@ -274,8 +326,8 @@ function createSkiFallbackLogoSvg(): SVGSVGElement {
   svg.appendChild(
     createSvgEl('path', {
       d: 'M 238 148 L 348 256 L 238 364 Z',
-      fill: 'url(#ski-curtain-logo-sym)',
-      stroke: 'url(#ski-curtain-logo-sym)',
+      fill: 'url(#_ytc-lg-sym)',
+      stroke: 'url(#_ytc-lg-sym)',
       'stroke-width': '6',
       'stroke-linejoin': 'round',
     }),
@@ -288,7 +340,7 @@ function createSkiFallbackLogoSvg(): SVGSVGElement {
       height: '216',
       rx: '10',
       ry: '10',
-      fill: 'url(#ski-curtain-logo-sym)',
+      fill: 'url(#_ytc-lg-sym)',
     }),
   );
 
@@ -303,7 +355,7 @@ function syncTopBrandMeta(
   titleEl: HTMLElement | null,
   channelEl: HTMLElement | null,
 ): void {
-  badge.setAttribute('data-ski-avatar-source', source);
+  badge.setAttribute(CURTAIN_AVATAR_SOURCE_ATTR, source);
 
   const videoTitle = badge.dataset.videoTitle ?? '';
   const channelName = badge.dataset.channelName ?? '';
@@ -508,6 +560,55 @@ function ensureCurtainBottomFooter(curtain: HTMLElement, options: AdEffectsOptio
   }
 }
 
+function formatCenterBadgeLabel(entry: CurtainEntry): string {
+  if (entry.source === 'video-ai') return 'Video Fact';
+  if (entry.source === 'ai') return 'AI Fact';
+  return 'Did You Know';
+}
+
+function ensureCurtainCenterMessage(curtain: HTMLElement, entry: CurtainEntry | null): void {
+  let center = curtain.querySelector<HTMLElement>(`:scope > [${CURTAIN_CENTER_ATTR}="true"]`);
+  let kindEl: HTMLElement | null;
+  let textEl: HTMLElement | null;
+
+  if (!center) {
+    center = document.createElement('div');
+    center.setAttribute(CURTAIN_CENTER_ATTR, 'true');
+    center.setAttribute('aria-hidden', 'true');
+
+    kindEl = document.createElement('span');
+    kindEl.setAttribute(CURTAIN_CENTER_KIND_ATTR, 'true');
+
+    textEl = document.createElement('p');
+    textEl.setAttribute(CURTAIN_CENTER_TEXT_ATTR, 'true');
+
+    center.appendChild(kindEl);
+    center.appendChild(textEl);
+    curtain.appendChild(center);
+  } else {
+    kindEl = center.querySelector<HTMLElement>(`[${CURTAIN_CENTER_KIND_ATTR}="true"]`);
+    textEl = center.querySelector<HTMLElement>(`[${CURTAIN_CENTER_TEXT_ATTR}="true"]`);
+  }
+
+  if (!entry || !entry.text.trim()) {
+    center.hidden = true;
+    center.style.display = 'none';
+    if (kindEl) kindEl.textContent = '';
+    if (textEl) textEl.textContent = '';
+    return;
+  }
+
+  const label = formatCenterBadgeLabel(entry);
+  if (kindEl && kindEl.textContent !== label) {
+    kindEl.textContent = label;
+  }
+  if (textEl && textEl.textContent !== entry.text) {
+    textEl.textContent = entry.text;
+  }
+  center.hidden = false;
+  center.style.display = 'flex';
+}
+
 function ensureCurtainElement(player: Element, options: AdEffectsOptions): void {
   let curtain = player.querySelector<HTMLElement>(`:scope > [${CURTAIN_ATTR}="true"]`);
   if (curtain) {
@@ -521,6 +622,7 @@ function ensureCurtainElement(player: Element, options: AdEffectsOptions): void 
     player.appendChild(curtain);
   }
   ensureCurtainTopBrand(curtain, options);
+  ensureCurtainCenterMessage(curtain, lockedCurtainEntry);
   ensureCurtainBottomFooter(curtain, options);
 }
 
@@ -714,6 +816,12 @@ export interface AdEffectsOptions {
   videoTitle?: string | null;
   /** Title of the next video in playlist displayed beside bottom-left Ski logo */
   nextPlaylistTitle?: string | null;
+  /** Whether centered curtain facts/jokes are enabled (false when curtainIntermissionMode === 'off') */
+  curtainIntermissionEnabled?: boolean;
+  /** Synchronous resolver called strictly ONCE when entering an ad break/pod */
+  resolveCurtainEntry?: (() => CurtainEntry | null) | null;
+  /** Direct pre-selected center curtain entry (mainly for unit/E2E testing) */
+  curtainEntry?: CurtainEntry | null;
 }
 
 /**
@@ -736,8 +844,12 @@ export function syncAdEffects(
     restoreMuteNow(player);
   }
   if (!options.dimAds) {
+    curtainTextLockedForPod = false;
+    lockedCurtainEntry = null;
     clearSkipButtonElevation(player);
     removeDimClass(player);
+  } else if (options.curtainIntermissionEnabled === false) {
+    lockedCurtainEntry = null;
   }
 
   if (adActive) {
@@ -751,6 +863,15 @@ export function syncAdEffects(
       enforceMute(player);
     }
     if (options.dimAds) {
+      if (options.curtainIntermissionEnabled === false) {
+        lockedCurtainEntry = null;
+      } else if (!curtainTextLockedForPod) {
+        curtainTextLockedForPod = true;
+        lockedCurtainEntry = options.resolveCurtainEntry
+          ? options.resolveCurtainEntry()
+          : (options.curtainEntry ?? null);
+      }
+
       const revealSkip = options.revealSkipButton !== false;
       ensureDimStyle();
       syncDimOpacityVar(options.dimOpacity);
@@ -804,6 +925,8 @@ export function clearAdEffects(player?: Element | null): void {
     removeDimClass(activePlayer);
   }
   effectsSessionActive = false;
+  curtainTextLockedForPod = false;
+  lockedCurtainEntry = null;
   pendingNextAdInPod = false;
   knownFinalAdInPod = false;
   activePlayer = null;
@@ -814,6 +937,8 @@ export function clearAdEffects(player?: Element | null): void {
 export function resetAdEffectsState(): void {
   cancelRestoreTimer();
   effectsSessionActive = false;
+  curtainTextLockedForPod = false;
+  lockedCurtainEntry = null;
   wasMutedBeforeAd = null;
   mutedByAdSession = false;
   pendingNextAdInPod = false;

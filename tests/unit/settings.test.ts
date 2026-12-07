@@ -302,5 +302,42 @@ describe('creator allowlist, backup export/import, and per-device sync toggle', 
     await setSyncEnabled(true);
     expect((await loadSettings()).keyCode).toBe('Tab');
   });
+
+  it('validates and exports/imports curtain intermission settings without AI secrets', () => {
+    const validated = validateSettings({
+      curtainIntermissionMode: 'facts',
+      curtainTopicMode: 'selected',
+      curtainPresetTopics: ['science', 'space', 'not-a-topic' as never, 'science'],
+      curtainCustomTopics: ['  Quantum\nComputing  ', 'Jazz Guitar', 'A', 'B', 'C', 'D-dropped'],
+      curtainTopicPrompt: '  Focus on 90s probes\n<keep crisp engineering>  ',
+      curtainVideoContextEnabled: true,
+    });
+
+    expect(validated.curtainIntermissionMode).toBe('facts');
+    expect(validated.curtainTopicMode).toBe('selected');
+    expect(validated.curtainPresetTopics).toEqual(['science', 'space']);
+    expect(validated.curtainCustomTopics).toEqual(['Quantum Computing', 'Jazz Guitar', 'A', 'B', 'C']);
+    expect(validated.curtainTopicPrompt).toBe('Focus on 90s probes keep crisp engineering');
+    expect(validated.curtainVideoContextEnabled).toBe(true);
+
+    const exported = serializeSettingsExport(validated);
+    expect(exported).not.toContain('geminiApiKey');
+    expect(exported).not.toContain('openaiApiKey');
+
+    const imported = parseImportedSettings(exported);
+    expect(imported.curtainIntermissionMode).toBe('facts');
+    expect(imported.curtainPresetTopics).toEqual(['science', 'space']);
+    expect(imported.curtainCustomTopics).toEqual(['Quantum Computing', 'Jazz Guitar', 'A', 'B', 'C']);
+    expect(imported.curtainTopicPrompt).toBe('Focus on 90s probes keep crisp engineering');
+    expect(imported.curtainVideoContextEnabled).toBe(true);
+
+    // Empty optional topic prompt string must import cleanly
+    const withEmptyPrompt = parseImportedSettings(serializeSettingsExport({ ...validated, curtainTopicPrompt: '' }));
+    expect(withEmptyPrompt.curtainTopicPrompt).toBe('');
+
+    expect(() =>
+      parseImportedSettings(JSON.stringify({ curtainIntermissionMode: 'bogus' })),
+    ).toThrow(/curtainIntermissionMode/i);
+  });
 });
 

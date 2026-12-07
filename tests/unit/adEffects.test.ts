@@ -13,10 +13,14 @@ import {
   CURTAIN_ATTR,
   CURTAIN_BRAND_ATTR,
   CURTAIN_AVATAR_ATTR,
+  CURTAIN_AVATAR_SOURCE_ATTR,
   CURTAIN_MONOGRAM_ATTR,
   CURTAIN_IMG_ATTR,
   CURTAIN_TITLE_ATTR,
   CURTAIN_CHANNEL_ATTR,
+  CURTAIN_CENTER_ATTR,
+  CURTAIN_CENTER_KIND_ATTR,
+  CURTAIN_CENTER_TEXT_ATTR,
   CURTAIN_FOOTER_ATTR,
   CURTAIN_LOGO_ATTR,
   CURTAIN_NEXT_TITLE_ATTR,
@@ -145,7 +149,7 @@ describe('adEffects', () => {
     const styleEl = document.getElementById(DIM_STYLE_ID);
     expect(styleEl).not.toBeNull();
     const css = styleEl?.textContent ?? '';
-    expect(css).toContain('.ski-ad-dim::after');
+    expect(css).toContain(`.${DIM_CLASS}::after`);
     expect(css).toContain(`background:rgba(0,0,0,var(${DIM_OPACITY_VAR},1))`);
     expect(document.documentElement.style.getPropertyValue(DIM_OPACITY_VAR)).toBe('1');
     expect(css).toContain('z-index:2147483645');
@@ -374,15 +378,128 @@ describe('adEffects', () => {
     img.dispatchEvent(new Event('load'));
     expect(img.style.display).toBe('block');
     expect(monogram.style.display).toBe('none');
-    expect(badge.getAttribute('data-ski-avatar-source')).toBe('channel');
+    expect(badge.getAttribute(CURTAIN_AVATAR_SOURCE_ATTR)).toBe('channel');
 
     // Broken image keeps top-left circular monogram + title/channel without putting Ski logo in top-left
     img.dispatchEvent(new Event('error'));
     expect(img.style.display).toBe('none');
     expect(monogram.style.display).toBe('block');
     expect(monogram.textContent).toBe('V');
-    expect(badge.getAttribute('data-ski-avatar-source')).toBe('monogram');
+    expect(badge.getAttribute(CURTAIN_AVATAR_SOURCE_ATTR)).toBe('monogram');
     expect(titleEl.textContent).toBe('The Simplest Math Problem No One Can Solve');
     expect(channelEl.textContent).toBe('Veritasium');
+  });
+
+  it('locks a single centered fact per ad pod across consecutive ads (Ad 1 -> gap -> Ad 2) without flipping', () => {
+    const { player } = createPlayer(false);
+    const pool = [
+      {
+        text: 'Honey never spoils when sealed properly inside clean glass jars.',
+        kind: 'fact' as const,
+        source: 'offline' as const,
+      },
+      {
+        text: 'Galileo studied Jupiter moons closely through early hand-ground glass telescope lenses.',
+        kind: 'fact' as const,
+        source: 'video-ai' as const,
+      },
+    ];
+    const firstEntry = pool[0]!;
+    const secondEntry = pool[1]!;
+    let drawCount = 0;
+    const resolveCurtainEntry = () => {
+      const next = pool[drawCount % pool.length]!;
+      drawCount += 1;
+      return next;
+    };
+
+    // Pod 1, Ad 1 starts -> draws offline fact #1
+    player.classList.add('ad-showing');
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+      curtainIntermissionEnabled: true,
+      resolveCurtainEntry,
+    });
+
+    const center = player.querySelector<HTMLElement>(`[${CURTAIN_CENTER_ATTR}="true"]`)!;
+    const kindEl = center.querySelector<HTMLElement>(`[${CURTAIN_CENTER_KIND_ATTR}="true"]`)!;
+    const textEl = center.querySelector<HTMLElement>(`[${CURTAIN_CENTER_TEXT_ATTR}="true"]`)!;
+    const css = document.getElementById(DIM_STYLE_ID)?.textContent ?? '';
+    expect(css).toContain('Big Shoulders Display');
+    expect(css).toContain('text-align:left!important');
+    expect(css).toContain('align-items:flex-start!important');
+    expect(drawCount).toBe(1);
+    expect(center.style.display).toBe('flex');
+    expect(kindEl.textContent).toBe('Did You Know');
+    expect(textEl.textContent).toBe(firstEntry.text);
+
+    // Inter-ad gap (still inside Pod 1) -> keeps exact same fact
+    player.classList.remove('ad-showing');
+    syncAdEffects(player, false, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+      curtainIntermissionEnabled: true,
+      resolveCurtainEntry,
+    });
+    expect(drawCount).toBe(1);
+    expect(textEl.textContent).toBe(firstEntry.text);
+
+    // Pod 1, Ad 2 starts immediately inside hold window -> STILL keeps the exact same opening fact
+    player.classList.add('ad-showing');
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+      curtainIntermissionEnabled: true,
+      resolveCurtainEntry,
+    });
+    expect(drawCount).toBe(1);
+    expect(kindEl.textContent).toBe('Did You Know');
+    expect(textEl.textContent).toBe(firstEntry.text);
+
+    // Entire Pod 1 ends -> hold expires -> curtain cleared
+    player.classList.remove('ad-showing');
+    syncAdEffects(player, false, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+      curtainIntermissionEnabled: true,
+      resolveCurtainEntry,
+    });
+    vi.advanceTimersByTime(DEFAULT_CONSECUTIVE_HOLD_MS + 50);
+    expect(player.querySelector(`[${CURTAIN_ATTR}="true"]`)).toBeNull();
+
+    // Pod 2 starts later -> draws standby Video Fact #2 and holds it across consecutive mid-roll ads
+    player.classList.add('ad-showing');
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+      curtainIntermissionEnabled: true,
+      resolveCurtainEntry,
+    });
+    const centerPod2 = player.querySelector<HTMLElement>(`[${CURTAIN_CENTER_ATTR}="true"]`)!;
+    expect(drawCount).toBe(2);
+    expect(centerPod2.querySelector(`[${CURTAIN_CENTER_KIND_ATTR}="true"]`)?.textContent).toBe('Video Fact');
+    expect(centerPod2.querySelector(`[${CURTAIN_CENTER_TEXT_ATTR}="true"]`)?.textContent).toBe(secondEntry.text);
+
+    syncAdEffects(player, true, {
+      enabled: true,
+      muteAds: false,
+      dimAds: true,
+      dimOpacity: 100,
+      curtainIntermissionEnabled: true,
+      resolveCurtainEntry,
+    });
+    expect(drawCount).toBe(2);
+    expect(centerPod2.querySelector(`[${CURTAIN_CENTER_TEXT_ATTR}="true"]`)?.textContent).toBe(secondEntry.text);
   });
 });

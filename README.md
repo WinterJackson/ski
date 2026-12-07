@@ -14,8 +14,8 @@
   <img src="https://img.shields.io/badge/Chrome-Manifest_V3-34A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome MV3" />
   <img src="https://img.shields.io/badge/Firefox-Supported-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Firefox" />
   <img src="https://img.shields.io/badge/TypeScript-Ready-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Tests-132_Unit_%2B_E2E-success?style=for-the-badge" alt="Tests" />
-  <a href="https://github.com/WinterJackson/ski/releases/tag/v1.0.5"><img src="https://img.shields.io/badge/Version-v1.0.5-3ea6ff?style=for-the-badge" alt="Version v1.0.5" /></a>
+  <img src="https://img.shields.io/badge/Tests-149_Unit_%2B_12_E2E-success?style=for-the-badge" alt="Tests" />
+  <a href="https://github.com/WinterJackson/ski/releases/tag/v1.0.6"><img src="https://img.shields.io/badge/Version-v1.0.6-3ea6ff?style=for-the-badge" alt="Version v1.0.6" /></a>
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ Most tools that deal with ads use invasive tactics: injecting network filters, f
 4. **Nothing invasive touches the video stream.** Your player stays standard, stable, and compliant.
 
 > [!TIP]
-> **Zero telemetry, zero external network calls.** The entire unpacked content script weighs under **28 KB** with zero runtime dependencies.
+> **Zero telemetry, zero background network calls by default.** All ad skipping and the 1,000-line offline curtain pack run locally with zero runtime dependencies. Optional AI topic/video facts only connect when explicitly enabled in Options.
 
 ---
 
@@ -54,7 +54,8 @@ Most tools that deal with ads use invasive tactics: injecting network filters, f
 - 🔁 **Consecutive Ad Handling** — Automatically handles back-to-back ads (Ad 1 of 2 → Ad 2 of 2). A single keypress skips Ad 1 and handles Ad 2 cleanly without double-counting. Works in both manual and auto-skip modes.
 - 🔄 **Configurable Hotkey** — Change to any key or key combination (e.g., `Shift+S`, `X`, `Ctrl+.`) from the options page. Changes apply instantly across all YouTube tabs — no reload needed.
 
-### Ad Comfort, Blackout & Device Support (v1.0.3 – v1.0.5)
+### Ad Comfort, Blackout & Device Support (v1.0.3 – v1.0.6)
+- 🎭 **Blackout Curtain Intermission Facts & Optional AI (v1.0.6)** — Display centered `5–15` word verified facts during blackened ads using the bundled **1,000-fact offline pack** (across 8 topics) or connect optional **Chrome On-Device AI**, **Gemini API**, or **OpenAI API** (with custom typed topics, tone prompt guidance, and opt-in per-video standby facts for mid-roll pods). Keys stay strictly local; each ad break locks one steady fact across consecutive ads without flickering.
 - ❤️ **Creator Allowlist ("Support Favorite Channels")** — One-click **"Support this channel"** toggle in the toolbar Popup (plus full handle manager in Options) pauses skipping, muting, and dimming on chosen creators and tints that tab's badge green (`SUP`).
 - 🔄 **Per-Device Sync Toggle & JSON Backup** — Decouple individual browsers/TVs onto device-local storage without touching your synced profile, and export/import validated JSON setting backups offline.
 - ▶️ **Auto-Dismiss "Continue watching?" Prompts** — Opt-in idle prompt watcher safely clicks **Yes** on YouTube's playback pause check during long playlists or music sessions (ignoring destructive dialogs).

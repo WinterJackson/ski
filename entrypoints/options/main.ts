@@ -5,6 +5,7 @@
  */
 
 import { serializeKeyCombo, keyComboFromEvent } from '../../src/shared/keycombo';
+import { createIntermissionController } from './intermissionUi';
 import {
   isMobileTouchDevice,
   isSmartTVDevice,
@@ -98,6 +99,15 @@ const donationCard = document.getElementById('donation-card') as HTMLElement;
 const donationSkipCount = document.getElementById('donation-skip-count') as HTMLElement;
 const donationSnoozeBtn = document.getElementById('donation-snooze') as HTMLButtonElement;
 const donationDismissBtn = document.getElementById('donation-dismiss') as HTMLButtonElement;
+
+const intermissionController = createIntermissionController({
+  getSettings: () => currentSettings,
+  updateSettings: async (partial) => {
+    currentSettings = { ...currentSettings, ...partial };
+    await saveSettings(partial);
+  },
+  showSaveConfirm,
+});
 
 // Share elements
 const shareBtn = document.getElementById('share-btn') as HTMLButtonElement;
@@ -240,6 +250,7 @@ async function init(): Promise<void> {
   // Welcome card
   initWelcomeCard();
 
+  await intermissionController.init();
   updateUI();
   updateStats(stats);
 }
@@ -290,6 +301,8 @@ function updateUI(): void {
 
   // Show/hide recent activity section
   recentActivitySection.hidden = !currentSettings.trackHistory;
+
+  intermissionController.render(currentSettings);
 }
 
 function renderAllowlist(channels: readonly string[]): void {
@@ -575,6 +588,7 @@ dimAdsCheckbox.addEventListener('change', async () => {
     currentSettings.dimOpacity,
     !currentSettings.enabled || !currentSettings.dimAds
   );
+  intermissionController.render(currentSettings);
   await saveSettings({ dimAds: currentSettings.dimAds });
   showSaveConfirm(dimAdsCheckbox);
 });

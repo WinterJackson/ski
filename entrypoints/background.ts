@@ -7,6 +7,28 @@
  *    and per-tab "SUP" (green) on allowlisted creator channels
  */
 
+import { getOfflineCurtainBatch } from '../src/background/offlinePack';
+import {
+  AiProviderError,
+  computeCooldownMs,
+  generateTopicBatch,
+  generateVideoStandbyFacts,
+  testAiConnection,
+} from '../src/shared/aiProvider';
+import {
+  buildTopicSignature,
+  getVideoAiCacheEntry,
+  hasConnectedAiProvider,
+  loadAiConfig,
+  loadAiTopicCache,
+  loadVideoAiCacheMap,
+  MAX_VIDEO_STANDBY_FACTS,
+  saveAiConfig,
+  saveAiTopicCache,
+  upsertVideoAiCacheEntry,
+  validateAiConfig,
+} from '../src/shared/aiStorage';
+import { PRESET_CURTAIN_TOPICS } from '../src/shared/curtainValidator';
 import {
   isChannelAllowlisted,
   loadSettings,
@@ -18,6 +40,172 @@ import {
 export default defineBackground(() => {
   /** Known active creator channel key per tab (null when page has no creator) */
   const tabChannels = new Map<number, string | null>();
+  /** In-flight deduplication for AI topic & per-video generation */
+  const inFlightTopicRequests = new Map<string, Promise<{ ok: boolean; count?: number; error?: string }>>();
+  const inFlightVideoRequests = new Map<string, Promise<{ ok: boolean; count?: number; error?: string }>>();
+
+  function resolveEffectiveTopics(settings: SkiSettings): string[] {
+    if (settings.curtainTopicMode === 'selected') {
+      const combined = [...settings.curtainPresetTopics, ...settings.curtainCustomTopics];
+      if (combined.length > 0) {
+        return combined;
+      }
+    }
+    return PRESET_CURTAIN_TOPICS.map((t) => t.label);
+  }
+
+  async function recordAiProviderFailure(err: unknown): Promise<string> {
+    if (err instanceof AiProviderError) {
+      await saveAiConfig({
+        verified: false,
+        cooldownUntil: Date.now() + computeCooldownMs(err.code),
+        lastError: err.message,
+      });
+      return err.message;
+    }
+    const msg = err instanceof Error ? err.message : 'AI generation failed.';
+    await saveAiConfig({
+      verified: false,
+      cooldownUntil: Date.now() + 2 * 60_000,
+      lastError: msg,
+    });
+    return msg;
+  }
+
+  async function runTopicCacheGeneration(
+    force = false,
+  ): Promise<{ ok: boolean; cached?: boolean; count?: number; skipped?: boolean; error?: string }> {
+    const [settings, config] = await Promise.all([loadSettings(), loadAiConfig()]);
+    if (settings.curtainIntermissionMode === 'off' || !hasConnectedAiProvider(config)) {
+      return { ok: false, skipped: true };
+    }
+    if (!force && Date.now() < config.cooldownUntil) {
+      return { ok: false, skipped: true, error: config.lastError || 'Provider cooling down.' };
+    }
+
+    const signature = buildTopicSignature(settings);
+    if (!force) {
+      const existing = await loadAiTopicCache();
+      if (existing && existing.signature === signature && existing.items.length >= 8) {
+        return { ok: true, cached: true, count: existing.items.length };
+      }
+    }
+
+    const existingPromise = inFlightTopicRequests.get(signature);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const job = (async () => {
+      try {
+        const topics = resolveEffectiveTopics(settings);
+        const items = await generateTopicBatch(config, {
+          topics,
+          customPrompt: settings.curtainTopicPrompt,
+        });
+        await saveAiTopicCache({
+          signature,
+          items,
+          updatedAt: Date.now(),
+        });
+        await saveAiConfig({ verified: true, cooldownUntil: 0, lastError: '' });
+        return { ok: true, count: items.length };
+      } catch (err) {
+        const error = await recordAiProviderFailure(err);
+        return { ok: false, error };
+      } finally {
+        inFlightTopicRequests.delete(signature);
+      }
+    })();
+
+    inFlightTopicRequests.set(signature, job);
+    return job;
+  }
+
+  async function runVideoFactsPrefetch(payload: {
+    videoKey?: string;
+    channelTitle?: string;
+    videoTitle?: string;
+  }): Promise<{ ok: boolean; cached?: boolean; count?: number; skipped?: boolean; error?: string }> {
+    const videoKey = typeof payload.videoKey === 'string' ? payload.videoKey.trim() : '';
+    const videoTitle = typeof payload.videoTitle === 'string' ? payload.videoTitle.trim() : '';
+    const channelTitle = typeof payload.channelTitle === 'string' ? payload.channelTitle.trim() : '';
+
+    if (!videoKey || !videoTitle) {
+      return { ok: false, skipped: true };
+    }
+
+    const [settings, config] = await Promise.all([loadSettings(), loadAiConfig()]);
+    if (
+      !settings.dimAds ||
+      settings.curtainIntermissionMode === 'off' ||
+      !settings.curtainVideoContextEnabled ||
+      !hasConnectedAiProvider(config)
+    ) {
+      return { ok: false, skipped: true };
+    }
+    if (Date.now() < config.cooldownUntil) {
+      return { ok: false, skipped: true, error: config.lastError || 'Provider cooling down.' };
+    }
+
+    const existing = await getVideoAiCacheEntry(videoKey);
+    if (existing && existing.facts.length > 0) {
+      return { ok: true, cached: true, count: existing.facts.length };
+    }
+
+    const pending = inFlightVideoRequests.get(videoKey);
+    if (pending) {
+      return pending;
+    }
+
+    const job = (async () => {
+      try {
+        const facts = await generateVideoStandbyFacts(config, {
+          channelTitle: channelTitle || 'YouTube creator',
+          videoTitle,
+          customPrompt: settings.curtainTopicPrompt,
+        });
+        await upsertVideoAiCacheEntry({
+          videoKey,
+          channelTitle,
+          videoTitle,
+          facts: facts.slice(0, MAX_VIDEO_STANDBY_FACTS),
+          shownIndices: [],
+          updatedAt: Date.now(),
+        });
+        await saveAiConfig({ verified: true, cooldownUntil: 0, lastError: '' });
+        return { ok: true, count: facts.length };
+      } catch (err) {
+        const error = await recordAiProviderFailure(err);
+        return { ok: false, error };
+      } finally {
+        inFlightVideoRequests.delete(videoKey);
+      }
+    })();
+
+    inFlightVideoRequests.set(videoKey, job);
+    return job;
+  }
+
+  async function markVideoFactShown(videoKey: string, factIndex: number): Promise<void> {
+    if (!videoKey || !Number.isInteger(factIndex) || factIndex < 0) return;
+    const map = await loadVideoAiCacheMap();
+    const entry = map[videoKey];
+    if (!entry || factIndex >= entry.facts.length) return;
+
+    const alreadyFull = entry.shownIndices.length >= entry.facts.length;
+    const nextShown = alreadyFull
+      ? [factIndex]
+      : entry.shownIndices.includes(factIndex)
+        ? entry.shownIndices
+        : [...entry.shownIndices, factIndex];
+
+    await upsertVideoAiCacheEntry({
+      ...entry,
+      shownIndices: nextShown,
+      updatedAt: Date.now(),
+    });
+  }
 
   // ── First-run: seed device default & open options page on install ──
   browser.runtime.onInstalled.addListener(async (details) => {
@@ -97,17 +285,63 @@ export default defineBackground(() => {
     await applyBadgeForSettings(settings, tabId);
   }
 
-  // Receive creator allowlist status from YouTube content tabs
+  // Receive creator allowlist status & curtain/AI orchestration requests
   browser.runtime.onMessage.addListener((msg, sender) => {
     if (!msg || typeof msg !== 'object') return;
-    if ((msg as { type?: string }).type !== 'SKI_CHANNEL_STATE') return;
-    const tabId = sender.tab?.id;
-    if (tabId === undefined) return;
+    const record = msg as Record<string, unknown>;
+    const type = typeof record.type === 'string' ? record.type : '';
 
-    const payload = msg as { channel?: { key?: string } | null };
-    const channelKey = payload.channel?.key ? payload.channel.key : null;
-    tabChannels.set(tabId, channelKey);
-    void updateBadge(tabId);
+    if (type === 'SKI_CHANNEL_STATE') {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return;
+      const payload = record as { channel?: { key?: string } | null };
+      const channelKey = payload.channel?.key ? payload.channel.key : null;
+      tabChannels.set(tabId, channelKey);
+      void updateBadge(tabId);
+      return;
+    }
+
+    if (type === 'SKI_GET_OFFLINE_CURTAIN_BATCH') {
+      const topicMode = record.topicMode === 'selected' ? 'selected' : 'random';
+      const presetTopics = Array.isArray(record.presetTopics)
+        ? record.presetTopics.filter((item): item is string => typeof item === 'string')
+        : [];
+      const limit = typeof record.limit === 'number' ? record.limit : 60;
+      return Promise.resolve({
+        items: getOfflineCurtainBatch({ topicMode, presetTopics, limit }),
+      });
+    }
+
+    if (type === 'SKI_ENSURE_TOPIC_AI_CACHE') {
+      return runTopicCacheGeneration(false);
+    }
+
+    if (type === 'SKI_FORCE_REFRESH_TOPIC_AI') {
+      return runTopicCacheGeneration(true);
+    }
+
+    if (type === 'SKI_PREFETCH_VIDEO_FACTS') {
+      return runVideoFactsPrefetch({
+        videoKey: typeof record.videoKey === 'string' ? record.videoKey : undefined,
+        channelTitle: typeof record.channelTitle === 'string' ? record.channelTitle : undefined,
+        videoTitle: typeof record.videoTitle === 'string' ? record.videoTitle : undefined,
+      });
+    }
+
+    if (type === 'SKI_MARK_VIDEO_FACT_SHOWN') {
+      const videoKey = typeof record.videoKey === 'string' ? record.videoKey : '';
+      const factIndex = typeof record.factIndex === 'number' ? record.factIndex : -1;
+      return markVideoFactShown(videoKey, factIndex).then(() => ({ ok: true }));
+    }
+
+    if (type === 'SKI_TEST_AI_CONNECTION') {
+      return (async () => {
+        const config = record.config ? validateAiConfig(record.config) : await loadAiConfig();
+        return testAiConnection(config);
+      })();
+    }
+
+    return;
   });
 
   // Clean up closed tabs from allowlist cache

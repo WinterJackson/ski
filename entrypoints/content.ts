@@ -15,11 +15,13 @@
 import {
   findSkipButton,
   clickSkipButton,
+  triggerMainWorldSkipFallback,
   getPlayerElement,
   isAdShowing,
   loadLearnedSelectors,
   seekAdVideoIfStillShowing,
 } from '../src/content/detector';
+import { getBridgeEvents } from '../src/content/bridge';
 import { shouldTriggerSkip } from '../src/content/hotkey';
 import {
   onYouTubeNavigate,
@@ -29,6 +31,7 @@ import {
 } from '../src/content/observer';
 import {
   clearSkipButtonElevation,
+  DIM_CLASS,
   resetAdEffectsState,
   syncSkipButtonVisibility,
 } from '../src/content/adEffects';
@@ -38,6 +41,11 @@ import {
   extractNextPlaylistTitle,
   type ActiveChannelInfo,
 } from '../src/content/channel';
+import {
+  CurtainIntermissionPool,
+  extractActiveVideoId,
+  type ActiveVideoContext,
+} from '../src/content/curtainPool';
 import {
   startIdlePromptWatcher,
   updateIdlePromptWatcher,
@@ -82,11 +90,15 @@ export default defineContentScript({
     console.debug('[Ski] Content script loaded on:', location.href);
 
     // ── Inject main-world helper script ──
-    // Runs in YouTube's JavaScript context to access internal APIs.
-    // The content script communicates with it via CustomEvent.
+    // Runs in YouTube's JavaScript context as a fallback when DOM clicks need player API support.
+    // Randomized session event names avoid static window/document fingerprints.
     try {
+      const bridgeEvents = getBridgeEvents();
       const script = document.createElement('script');
       script.src = (browser.runtime.getURL as (path: string) => string)('/ski-main.js');
+      script.dataset.s = bridgeEvents.skipEvent;
+      script.dataset.m = bridgeEvents.muteEvent;
+      script.dataset.d = DIM_CLASS;
       (document.head ?? document.documentElement).appendChild(script);
       script.remove();
     } catch {
@@ -105,12 +117,28 @@ export default defineContentScript({
     // have physical keyboards, so auto-skip defaults to ON on first run.
     settings = await ensureDeviceAutoSkipDefault(settings);
     const isTVMode = isSmartTVDevice();
+    const curtainPool = new CurtainIntermissionPool();
+    try {
+      await curtainPool.warm(settings);
+    } catch {
+      // Non-critical — curtain still operates cleanly
+    }
 
     // ── Active creator channel, video title, & next playlist tracking ──
     let activeChannel: ActiveChannelInfo | null = null;
     let activeVideoTitle: string | null = null;
     let activeNextPlaylistTitle: string | null = null;
+    let activeVideoId: string | null = extractActiveVideoId();
     let channelRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function getCurrentVideoContext(): ActiveVideoContext {
+      return {
+        videoId: activeVideoId,
+        channelKey: activeChannel?.key ?? null,
+        channelTitle: activeChannel?.name ?? null,
+        videoTitle: activeVideoTitle,
+      };
+    }
 
     function isChannelAllowedNow(): boolean {
       return Boolean(
@@ -194,6 +222,11 @@ export default defineContentScript({
         if (withRetry && needsSettle && retries < maxRetries) {
           retries++;
           channelRetryTimer = setTimeout(check, 350);
+          return;
+        }
+
+        if (activeVideoTitle && (activeChannel || retries >= maxRetries)) {
+          curtainPool.scheduleVideoPrefetch(settings, getCurrentVideoContext());
         }
       };
 
@@ -302,6 +335,18 @@ export default defineContentScript({
     let lastRecordedSkipAt = 0;
     const MIN_SKIP_DEDUP_MS = 150;
     let manualEscalationTimer: ReturnType<typeof setTimeout> | null = null;
+    let manualSeekTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function clearManualEscalationTimers(): void {
+      if (manualEscalationTimer) {
+        clearTimeout(manualEscalationTimer);
+        manualEscalationTimer = null;
+      }
+      if (manualSeekTimer) {
+        clearTimeout(manualSeekTimer);
+        manualSeekTimer = null;
+      }
+    }
 
     function onSkipSuccess(method: 'manual' | 'auto'): void {
       if (!isEffectiveEnabled()) return;
@@ -339,13 +384,21 @@ export default defineContentScript({
         clearSkipButtonElevation(currentPlayer);
       }
 
-      if (manualEscalationTimer) clearTimeout(manualEscalationTimer);
+      clearManualEscalationTimers();
       manualEscalationTimer = setTimeout(() => {
         manualEscalationTimer = null;
         if (!isEffectiveEnabled()) return;
         const player = getPlayerElement();
-        if (findSkipButton() === button) {
-          seekAdVideoIfStillShowing();
+        if (player && isAdShowing(player) && findSkipButton() === button) {
+          triggerMainWorldSkipFallback();
+          manualSeekTimer = setTimeout(() => {
+            manualSeekTimer = null;
+            if (!isEffectiveEnabled()) return;
+            const currentP = getPlayerElement();
+            if (currentP && isAdShowing(currentP) && findSkipButton() === button) {
+              seekAdVideoIfStillShowing();
+            }
+          }, 180);
         }
         if (settings.dimAds && player && !settings.autoSkip && isAdShowing(player)) {
           syncSkipButtonVisibility(player);
@@ -369,6 +422,9 @@ export default defineContentScript({
           channelName: activeChannel?.name ?? null,
           videoTitle: activeVideoTitle,
           nextPlaylistTitle: activeNextPlaylistTitle,
+          curtainIntermissionEnabled: settings.curtainIntermissionMode !== 'off',
+          resolveCurtainEntry: () =>
+            curtainPool.resolveEntryForPod(settings, getCurrentVideoContext()),
         },
         onSkip: () => onSkipSuccess('auto'),
       };
@@ -377,10 +433,7 @@ export default defineContentScript({
     function applyEffectiveRuntimeState(): void {
       const enabledNow = isEffectiveEnabled();
       if (!enabledNow) {
-        if (manualEscalationTimer) {
-          clearTimeout(manualEscalationTimer);
-          manualEscalationTimer = null;
-        }
+        clearManualEscalationTimers();
         if (toastWatchTimer) {
           clearInterval(toastWatchTimer);
           toastWatchTimer = null;
@@ -411,10 +464,7 @@ export default defineContentScript({
     // --- SPA navigation: re-initialize when YouTube navigates ---
     onYouTubeNavigate(() => {
       // Clean up any ongoing toast, escalation timer, or ad effects
-      if (manualEscalationTimer) {
-        clearTimeout(manualEscalationTimer);
-        manualEscalationTimer = null;
-      }
+      clearManualEscalationTimers();
       if (toastWatchTimer) {
         clearInterval(toastWatchTimer);
         toastWatchTimer = null;
@@ -424,9 +474,12 @@ export default defineContentScript({
 
       // Stop observer & restore any active ad effects BEFORE resetting state
       const previousKey = activeChannel?.key ?? null;
+      curtainPool.cancelVideoPrefetch();
+      activeVideoId = extractActiveVideoId();
       stopAutoSkip();
       stopIdlePromptWatcher();
       resetAdEffectsState();
+      void curtainPool.warm(settings);
       refreshActiveChannel({
         withRetry: true,
         previousKey,
@@ -440,6 +493,9 @@ export default defineContentScript({
     subscribeSettingsChanges((nextSettings) => {
       settings = nextSettings;
       notifyBackgroundChannelState();
+      void curtainPool.warm(settings).then(() => {
+        curtainPool.scheduleVideoPrefetch(settings, getCurrentVideoContext());
+      });
       applyEffectiveRuntimeState();
     });
   },

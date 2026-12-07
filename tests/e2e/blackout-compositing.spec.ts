@@ -1,5 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
 import {
+  CURTAIN_AVATAR_ATTR,
+  CURTAIN_AVATAR_SOURCE_ATTR,
+  CURTAIN_CENTER_ATTR,
+  CURTAIN_CHANNEL_ATTR,
+  CURTAIN_IMG_ATTR,
+  CURTAIN_NEXT_TITLE_ATTR,
+  CURTAIN_TITLE_ATTR,
+} from '../../src/content/adEffects';
+import {
   analyzePlayerScreenshot,
   getE2EBundle,
   renderMockPlayerPage,
@@ -410,12 +419,12 @@ test.describe('Real-browser CSS stacking, blackout curtain, & idle prompt compos
       });
     });
 
-    const avatarImg = page.locator('[data-ski-curtain-img="true"]');
-    const titleLocator = page.locator('[data-ski-curtain-title="true"]');
-    const channelLocator = page.locator('[data-ski-curtain-channel="true"]');
-    const nextTitleLocator = page.locator('[data-ski-curtain-next-title="true"]');
-    await expect(page.locator('[data-ski-curtain-avatar="true"]')).toHaveAttribute(
-      'data-ski-avatar-source',
+    const avatarImg = page.locator(`[${CURTAIN_IMG_ATTR}="true"]`);
+    const titleLocator = page.locator(`[${CURTAIN_TITLE_ATTR}="true"]`);
+    const channelLocator = page.locator(`[${CURTAIN_CHANNEL_ATTR}="true"]`);
+    const nextTitleLocator = page.locator(`[${CURTAIN_NEXT_TITLE_ATTR}="true"]`);
+    await expect(page.locator(`[${CURTAIN_AVATAR_ATTR}="true"]`)).toHaveAttribute(
+      CURTAIN_AVATAR_SOURCE_ATTR,
       'channel',
     );
     await expect(avatarImg).toBeVisible();
@@ -424,11 +433,16 @@ test.describe('Real-browser CSS stacking, blackout curtain, & idle prompt compos
     await expect(nextTitleLocator).toHaveText('Why No One Has Measured The Speed Of Light');
 
     const responsiveCheck = await page.evaluate(() => {
+      const { adEffects } = (window as unknown as {
+        __skiE2E: {
+          adEffects: typeof import('../../src/content/adEffects');
+        };
+      }).__skiE2E;
       const player = document.getElementById('movie_player') as HTMLElement;
-      const brand = player.querySelector<HTMLElement>('[data-ski-curtain-brand="true"]')!;
-      const badge = player.querySelector<HTMLElement>('[data-ski-curtain-avatar="true"]')!;
-      const footer = player.querySelector<HTMLElement>('[data-ski-curtain-footer="true"]')!;
-      const logo = player.querySelector<HTMLElement>('[data-ski-curtain-logo="true"]')!;
+      const brand = player.querySelector<HTMLElement>(`[${adEffects.CURTAIN_BRAND_ATTR}="true"]`)!;
+      const badge = player.querySelector<HTMLElement>(`[${adEffects.CURTAIN_AVATAR_ATTR}="true"]`)!;
+      const footer = player.querySelector<HTMLElement>(`[${adEffects.CURTAIN_FOOTER_ATTR}="true"]`)!;
+      const logo = player.querySelector<HTMLElement>(`[${adEffects.CURTAIN_LOGO_ATTR}="true"]`)!;
 
       const measureAt = (w: number, h: number) => {
         player.style.width = `${w}px`;
@@ -510,8 +524,8 @@ test.describe('Real-browser CSS stacking, blackout curtain, & idle prompt compos
       });
     });
 
-    await expect(page.locator('[data-ski-curtain-avatar="true"]')).toHaveAttribute(
-      'data-ski-avatar-source',
+    await expect(page.locator(`[${CURTAIN_AVATAR_ATTR}="true"]`)).toHaveAttribute(
+      CURTAIN_AVATAR_SOURCE_ATTR,
       'monogram',
     );
     await expect(avatarImg).toBeHidden();
@@ -520,9 +534,14 @@ test.describe('Real-browser CSS stacking, blackout curtain, & idle prompt compos
     await expect(nextTitleLocator).toHaveText('Why No One Has Measured The Speed Of Light');
 
     const boxes = await page.evaluate(() => {
+      const { adEffects } = (window as unknown as {
+        __skiE2E: {
+          adEffects: typeof import('../../src/content/adEffects');
+        };
+      }).__skiE2E;
       const player = document.getElementById('movie_player')!;
-      const brand = player.querySelector<HTMLElement>('[data-ski-curtain-brand="true"]')!;
-      const footer = player.querySelector<HTMLElement>('[data-ski-curtain-footer="true"]')!;
+      const brand = player.querySelector<HTMLElement>(`[${adEffects.CURTAIN_BRAND_ATTR}="true"]`)!;
+      const footer = player.querySelector<HTMLElement>(`[${adEffects.CURTAIN_FOOTER_ATTR}="true"]`)!;
       const pRect = player.getBoundingClientRect();
       const bRect = brand.getBoundingClientRect();
       const fRect = footer.getBoundingClientRect();
@@ -547,6 +566,169 @@ test.describe('Real-browser CSS stacking, blackout curtain, & idle prompt compos
     expect(pixels.leakedOutsideCount).toBe(0);
     expect(pixels.boxCounts[0]).toBeGreaterThan(50);
     expect(pixels.boxCounts[1]).toBeGreaterThan(50);
+  });
+
+  test('renders centered intermission text clear of Skip button, locks across Ad 1 -> Ad 2, and auto-hides on compact miniplayer', async ({ page }) => {
+    await mountMockPage(
+      page,
+      `
+      <div id="movie_player" class="html5-video-player ad-showing">
+        <video></video>
+        <div class="ytp-ad-module">
+          <div class="ytp-ad-badge__text--clean-player">1 of 2</div>
+          <div class="ytp-ad-player-overlay-layout">
+            <div class="ytp-skip-ad">
+              <button class="ytp-skip-ad-button" id="skip-btn">Skip</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      `,
+    );
+
+    const podState = await page.evaluate(() => {
+      const { adEffects } = (window as unknown as {
+        __skiE2E: {
+          adEffects: typeof import('../../src/content/adEffects');
+        };
+      }).__skiE2E;
+
+      const entries = [
+        {
+          text: 'Honeybees communicate flower directions and distances through rhythmic waggle dances inside hives.',
+          kind: 'fact' as const,
+          source: 'offline' as const,
+        },
+        {
+          text: 'Galileo studied Jupiter moons closely through early hand-ground glass telescope lenses.',
+          kind: 'fact' as const,
+          source: 'video-ai' as const,
+        },
+      ];
+      let idx = 0;
+      const resolveCurtainEntry = () => entries[idx++] ?? entries[0]!;
+
+      const player = document.getElementById('movie_player')!;
+      adEffects.syncAdEffects(player, true, {
+        enabled: true,
+        muteAds: false,
+        dimAds: true,
+        dimOpacity: 100,
+        revealSkipButton: true,
+        channelName: 'SciShow',
+        videoTitle: 'How Bees Communicate',
+        curtainIntermissionEnabled: true,
+        resolveCurtainEntry,
+      });
+
+      const firstText =
+        player.querySelector(`[${adEffects.CURTAIN_CENTER_TEXT_ATTR}="true"]`)?.textContent ?? '';
+
+      // Simulate Ad 1 -> gap -> Ad 2 in the same pod
+      player.classList.remove('ad-showing');
+      adEffects.syncAdEffects(player, false, {
+        enabled: true,
+        muteAds: false,
+        dimAds: true,
+        dimOpacity: 100,
+        revealSkipButton: true,
+        channelName: 'SciShow',
+        videoTitle: 'How Bees Communicate',
+        curtainIntermissionEnabled: true,
+        resolveCurtainEntry,
+      });
+      player.classList.add('ad-showing');
+      adEffects.syncAdEffects(player, true, {
+        enabled: true,
+        muteAds: false,
+        dimAds: true,
+        dimOpacity: 100,
+        revealSkipButton: true,
+        channelName: 'SciShow',
+        videoTitle: 'How Bees Communicate',
+        curtainIntermissionEnabled: true,
+        resolveCurtainEntry,
+      });
+
+      const secondText =
+        player.querySelector(`[${adEffects.CURTAIN_CENTER_TEXT_ATTR}="true"]`)?.textContent ?? '';
+
+      const pRect = player.getBoundingClientRect();
+      const brandRect = player
+        .querySelector<HTMLElement>(`[${adEffects.CURTAIN_BRAND_ATTR}="true"]`)!
+        .getBoundingClientRect();
+      const footerRect = player
+        .querySelector<HTMLElement>(`[${adEffects.CURTAIN_FOOTER_ATTR}="true"]`)!
+        .getBoundingClientRect();
+      const skipBtn = document.getElementById('skip-btn')!;
+      const skipRect = skipBtn.getBoundingClientRect();
+      const textEl = player.querySelector<HTMLElement>(`[${adEffects.CURTAIN_CENTER_TEXT_ATTR}="true"]`)!;
+      const textRect = textEl.getBoundingClientRect();
+      const textStyle = getComputedStyle(textEl);
+      const kindRect = player
+        .querySelector<HTMLElement>(`[${adEffects.CURTAIN_CENTER_KIND_ATTR}="true"]`)!
+        .getBoundingClientRect();
+      const hitAtSkip = document.elementFromPoint(
+        skipRect.left + skipRect.width / 2,
+        skipRect.top + skipRect.height / 2,
+      );
+
+      return {
+        firstText,
+        secondText,
+        drawCalls: idx,
+        textAlign: textStyle.textAlign,
+        fontFamily: textStyle.fontFamily,
+        skipHitIsButton: Boolean(hitAtSkip && (hitAtSkip === skipBtn || skipBtn.contains(hitAtSkip))),
+        boxes: [
+          {
+            x: brandRect.left - pRect.left,
+            y: brandRect.top - pRect.top,
+            width: brandRect.width,
+            height: brandRect.height,
+          },
+          {
+            x: footerRect.left - pRect.left,
+            y: footerRect.top - pRect.top,
+            width: footerRect.width,
+            height: footerRect.height,
+          },
+          {
+            x: skipRect.left - pRect.left,
+            y: skipRect.top - pRect.top,
+            width: skipRect.width,
+            height: skipRect.height,
+          },
+          {
+            x: Math.min(kindRect.left, textRect.left) - pRect.left - 4,
+            y: kindRect.top - pRect.top - 4,
+            width: Math.max(kindRect.width, textRect.width) + 8,
+            height: textRect.bottom - kindRect.top + 8,
+          },
+        ],
+      };
+    });
+
+    expect(podState.drawCalls).toBe(1);
+    expect(podState.firstText).toBe(podState.secondText);
+    expect(podState.textAlign).toBe('left');
+    expect(podState.fontFamily).toContain('Big Shoulders Display');
+    expect(podState.skipHitIsButton).toBe(true);
+
+    const png = await page.locator('#movie_player').screenshot();
+    const pixels = analyzePlayerScreenshot(png, podState.boxes);
+    expect(pixels.leakedOutsideCount).toBe(0);
+    expect(pixels.boxCounts[2]).toBeGreaterThan(50);
+    expect(pixels.boxCounts[3]).toBeGreaterThan(50);
+
+    // Compact miniplayer (320x180) must auto-hide centered text cleanly via @container query
+    await page.evaluate(() => {
+      const player = document.getElementById('movie_player')!;
+      player.style.width = '320px';
+      player.style.height = '180px';
+    });
+    const centerSlot = page.locator(`[${CURTAIN_CENTER_ATTR}="true"]`);
+    await expect(centerSlot).toBeHidden();
   });
 });
 

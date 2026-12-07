@@ -5,6 +5,21 @@
  * Stats are stored in chrome.storage.local (device-specific, larger quota).
  */
 
+import {
+  type CurtainPresetTopic,
+  PRESET_CURTAIN_TOPICS,
+} from './curtainValidator';
+
+export type CurtainIntermissionMode = 'off' | 'facts';
+export type CurtainTopicMode = 'random' | 'selected';
+
+export const MAX_CURTAIN_CUSTOM_TOPICS = 5;
+export const MAX_CURTAIN_TOPIC_PROMPT_LENGTH = 180;
+const MAX_CURTAIN_TOPIC_LENGTH = 40;
+const VALID_INTERMISSION_MODES: ReadonlySet<string> = new Set(['off', 'facts']);
+const VALID_TOPIC_MODES: ReadonlySet<string> = new Set(['random', 'selected']);
+const VALID_PRESET_TOPICS: ReadonlySet<string> = new Set(PRESET_CURTAIN_TOPICS.map((t) => t.id));
+
 export const SYNC_PREF_KEY = 'ski_sync_enabled';
 export const LOCAL_SETTINGS_KEY = 'ski_local_settings';
 export const SETTINGS_EXPORT_SCHEMA = 'ski-settings-v1';
@@ -48,6 +63,18 @@ export interface SkiSettings {
   allowlistedChannels: string[];
   /** Automatically click YouTube's "Video paused. Continue watching?" idle prompt */
   autoDismissPausePrompt: boolean;
+  /** What content to show centered inside the blackout curtain */
+  curtainIntermissionMode: CurtainIntermissionMode;
+  /** Choose random broad topics or user-preferred preset/custom topics */
+  curtainTopicMode: CurtainTopicMode;
+  /** Selected preset categories when curtainTopicMode is 'selected' */
+  curtainPresetTopics: CurtainPresetTopic[];
+  /** Custom user-typed topics for AI generation (up to 5) */
+  curtainCustomTopics: string[];
+  /** Optional free-form topic details & tone prompt applied to AI topic and video facts */
+  curtainTopicPrompt: string;
+  /** Opt-in: after AI is connected, fetch standby channel/video facts for mid-roll pods */
+  curtainVideoContextEnabled: boolean;
 }
 
 /** A single skip event recorded in the recent activity log */
@@ -110,6 +137,12 @@ export const DEFAULT_SETTINGS: SkiSettings = {
   dimOpacity: 100,
   allowlistedChannels: [],
   autoDismissPausePrompt: false,
+  curtainIntermissionMode: 'off',
+  curtainTopicMode: 'random',
+  curtainPresetTopics: [],
+  curtainCustomTopics: [],
+  curtainTopicPrompt: '',
+  curtainVideoContextEnabled: false,
 };
 
 /** YouTube's own keyboard shortcuts — warn on conflict */
@@ -219,6 +252,57 @@ export function sanitizeAllowlistedChannels(list: unknown): string[] {
   return out;
 }
 
+/** Sanitize preset curtain categories to recognized unique IDs. */
+export function sanitizeCurtainPresetTopics(raw: unknown): CurtainPresetTopic[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CurtainPresetTopic[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const normalized = item.trim().toLowerCase();
+    if (!VALID_PRESET_TOPICS.has(normalized) || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized as CurtainPresetTopic);
+  }
+  return out;
+}
+
+/** Sanitize up to 5 user-typed custom topics (short plain text, deduplicated). */
+export function sanitizeCurtainCustomTopics(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[<>`"{}]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_CURTAIN_TOPIC_LENGTH)
+      .trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= MAX_CURTAIN_CUSTOM_TOPICS) break;
+  }
+  return out;
+}
+
+/** Sanitize optional extra topic/tone prompt instructions (plain text, up to 180 chars). */
+export function sanitizeCurtainTopicPrompt(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[<>`{}]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_CURTAIN_TOPIC_PROMPT_LENGTH)
+    .trim();
+}
+
 /** Validate that settings have sane values */
 export function validateSettings(settings: Partial<SkiSettings>): SkiSettings {
   return {
@@ -261,6 +345,26 @@ export function validateSettings(settings: Partial<SkiSettings>): SkiSettings {
     autoDismissPausePrompt: typeof settings.autoDismissPausePrompt === 'boolean'
       ? settings.autoDismissPausePrompt
       : DEFAULT_SETTINGS.autoDismissPausePrompt,
+    curtainIntermissionMode:
+      typeof settings.curtainIntermissionMode === 'string' &&
+      VALID_INTERMISSION_MODES.has(settings.curtainIntermissionMode)
+        ? (settings.curtainIntermissionMode as CurtainIntermissionMode)
+        : settings.curtainIntermissionMode === ('jokes' as unknown) ||
+            settings.curtainIntermissionMode === ('mixed' as unknown)
+          ? 'facts'
+          : DEFAULT_SETTINGS.curtainIntermissionMode,
+    curtainTopicMode:
+      typeof settings.curtainTopicMode === 'string' &&
+      VALID_TOPIC_MODES.has(settings.curtainTopicMode)
+        ? (settings.curtainTopicMode as CurtainTopicMode)
+        : DEFAULT_SETTINGS.curtainTopicMode,
+    curtainPresetTopics: sanitizeCurtainPresetTopics(settings.curtainPresetTopics),
+    curtainCustomTopics: sanitizeCurtainCustomTopics(settings.curtainCustomTopics),
+    curtainTopicPrompt: sanitizeCurtainTopicPrompt(settings.curtainTopicPrompt),
+    curtainVideoContextEnabled:
+      typeof settings.curtainVideoContextEnabled === 'boolean'
+        ? settings.curtainVideoContextEnabled
+        : DEFAULT_SETTINGS.curtainVideoContextEnabled,
   };
 }
 
@@ -411,8 +515,19 @@ export function parseImportedSettings(jsonText: string): SkiSettings {
     if (typeof defaultVal === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
       throw new Error(`Invalid value for "${key}": expected number.`);
     }
-    if (typeof defaultVal === 'string' && (typeof value !== 'string' || value.trim().length === 0)) {
-      throw new Error(`Invalid value for "${key}": expected non-empty string.`);
+    if (typeof defaultVal === 'string') {
+      if (typeof value !== 'string') {
+        throw new Error(`Invalid value for "${key}": expected string.`);
+      }
+      if (key !== 'curtainTopicPrompt' && value.trim().length === 0) {
+        throw new Error(`Invalid value for "${key}": expected non-empty string.`);
+      }
+    }
+    if (key === 'curtainIntermissionMode' && !VALID_INTERMISSION_MODES.has(String(value))) {
+      throw new Error('Invalid value for "curtainIntermissionMode": unsupported mode.');
+    }
+    if (key === 'curtainTopicMode' && !VALID_TOPIC_MODES.has(String(value))) {
+      throw new Error('Invalid value for "curtainTopicMode": unsupported mode.');
     }
     if (Array.isArray(defaultVal) && !Array.isArray(value)) {
       throw new Error(`Invalid value for "${key}": expected list.`);

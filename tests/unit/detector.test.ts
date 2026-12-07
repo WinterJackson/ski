@@ -11,8 +11,10 @@ import {
   matchesSkipText,
   discoverSkipButton,
   clickSkipButton,
+  triggerMainWorldSkipFallback,
   getPlayerElement,
 } from '../../src/content/detector';
+import { getBridgeEvents } from '../../src/content/bridge';
 import {
   FIXTURE_SKIPPABLE_AD,
   FIXTURE_SKIPPABLE_AD_MODERN,
@@ -316,12 +318,19 @@ describe('detector with fixtures', () => {
       expect(containerClickCount).toBeGreaterThanOrEqual(1);
     });
 
-    it('dispatches __ski_skip custom event for main-world helper', () => {
+    it('keeps primary click DOM-only and dispatches randomized bridge event only on fallback', () => {
       loadFixture(FIXTURE_SKIPPABLE_AD);
       const button = findSkipButton()!;
+      const { skipEvent } = getBridgeEvents();
       let eventFired = false;
-      document.addEventListener('__ski_skip', () => { eventFired = true; }, { once: true });
+      document.addEventListener(skipEvent, () => { eventFired = true; }, { once: true });
+
+      // Normal primary click should not fire internal skipAd fallback immediately
       clickSkipButton(button);
+      expect(eventFired).toBe(false);
+
+      // Escalated fallback dispatches randomized session bridge event
+      triggerMainWorldSkipFallback();
       expect(eventFired).toBe(true);
     });
 

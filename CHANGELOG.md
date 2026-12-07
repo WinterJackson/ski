@@ -5,6 +5,25 @@ All notable changes to Ski Extension will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.6] - 2026-12-03
+
+### Added
+- **Blackout Curtain Intermission Facts (`offlinePack` + `curtainValidator` + `adEffects`)**:
+  - Built-in **1,000-fact offline curated pack** (verified facts balanced across 8 topics: `science`, `space`, `tech`, `history`, `animals`, `music`, `geography`, `wordplay`), all validated to **5–15 words** as crisp single sentences
+  - Added left-aligned blackout curtain fact display (`[data-ytc-cf]`) rendered in offline-bundled **Big Shoulders Display** (`fonts/BigShouldersDisplay-Latin.woff2`), with container-query padding clear of top-left channel branding, bottom-left playlist footer, and the elevated bottom-right Skip button (auto-hidden on tiny players below `360px` wide / `220px` tall)
+- **Low-Footprint Anti-Detection Hardening (`detector` + `observer` + `bridge` + `adEffects`)**:
+  - Switched `moviePlayer.skipAd()` and `video.currentTime` escalation strictly to staged fallbacks when primary DOM button clicks leave the ad active
+  - Added randomized `±25%` button click coordinate jitter and a modest `150–400 ms` Auto-Skip reaction jitter while keeping `0 ms` blackout curtain & mute engagement
+  - Replaced `window.__skiLoaded` / fixed event names in `public/ski-main.js` with a non-enumerable `Symbol` guard and per-session randomized CustomEvent names, enabled Chrome MV3 `use_dynamic_url: true` on `web_accessible_resources`, and replaced `ski-*` DOM markers on `#movie_player` with neutral `_ytc-*` / `data-ytc-*` identifiers
+  - Strict **ad-pod session locking**: picks one fact per entire ad break (`effectsSessionActive: false -> true`) and holds it steady across consecutive ads (`Ad 1` → `Ad 2`) until the break ends
+- **Optional Multi-Provider AI & Video-Context Facts (`aiProvider` + `aiStorage` + `curtainPool`)**:
+  - Supports **Offline Only** (default, zero network requests), **Chrome On-Device AI (`LanguageModel`)**, **Google Gemini API Key** (with automatic `404` model auto-discovery), or **OpenAI API Key** using strict `optional_host_permissions` / `optional_permissions` prompted only on user request
+  - API keys and generated caches stay isolated strictly in `browser.storage.local` (`ski_ai_config`, `ski_ai_cache`, `ski_video_ai_cache`) — never synced to `storage.sync` and never exported in JSON backups
+  - Supports user-selectable presets, up to 5 custom typed AI topics, an optional 180-character extra topic & tone prompt applied to both topic batches and standby video facts, and opt-in **Channel & video facts**: opening pre-roll ads display a local short fact at `0 ms`, while connected AI prepares 10 standby facts after video metadata settles for subsequent mid-roll pods on that video (no repeats until all 10 are used)
+- **Options UI & Privacy Policy**:
+  - Added **Blackout Intermission & AI** section in Options with mode selector, topic chip picker, custom topic input, **Save & Test Connection**, **Refresh AI Batch**, and **Disconnect & Clear Key**
+  - Updated `PRIVACY.md` and `README.md` with full transparency on optional runtime permissions and BYOK privacy isolation
+
 ## [1.0.5] - 2026-12-03
 
 ### Added
